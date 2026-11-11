@@ -23,15 +23,22 @@ func TestAccountTestForceEffortStandardEnums(t *testing.T) {
 	require.ErrorContains(t, err, "不是标准枚举")
 }
 
-func TestAccountTestForceEffortTypeSafeRejectsBeforeUpstream(t *testing.T) {
-	for _, effort := range []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"} {
-		svc, _, requests, c, rec := newTypeSafeAccountTestFixture(t, 200, `{}`)
-		err := svc.TestAccountConnection(c, 31, "", "hello", "", AccountTestOptions{ReasoningEffort: effort})
-		var reqErr *AccountTestRequestError
-		require.ErrorAs(t, err, &reqErr)
-		require.Contains(t, err.Error(), "无法表达所选档位")
-		require.Empty(t, *requests)
-		require.Empty(t, rec.Body.String())
+func TestAccountTestForceEffortTypeSafePassesToUpstream(t *testing.T) {
+	for _, effort := range append([]string{""}, accountTestReasoningEfforts...) {
+		t.Run(effort, func(t *testing.T) {
+			account := reasoningTestOpenAIAccount()
+			account.Platform = PlatformTypeSafe
+			upstream := &httpUpstreamRecorder{resp: newJSONResponse(400, `{"error":{"message":"effort rejected"}}`)}
+			svc := reasoningTestService(account, upstream)
+			c, rec := newTestContext()
+			err := svc.TestAccountConnection(c, account.ID, "", "hello", "", AccountTestOptions{ReasoningEffort: effort})
+			require.ErrorContains(t, err, "effort rejected")
+			require.Len(t, upstream.requests, 1, "不得本地拦截或删参重试")
+			value := gjson.GetBytes(upstream.lastBody, "reasoning_effort")
+			require.Equal(t, effort != "", value.Exists())
+			require.Equal(t, effort, value.String())
+			require.Contains(t, rec.Body.String(), "effort rejected")
+		})
 	}
 }
 
@@ -142,16 +149,10 @@ func TestAccountTestForceEffortModelRoutedAdaptive(t *testing.T) {
 	}
 }
 
-func TestAccountTestForceEffortMediaRejectsBeforeUpstream(t *testing.T) {
+// Realtime 仅握手，没有模型请求体；其它媒体路径的附参由请求捕获用例覆盖。
+func TestAccountTestForceEffortRealtimeRejectsBeforeUpstream(t *testing.T) {
 	for _, tc := range []struct{ platform, kind, model, mode string }{
-		{PlatformGrok, AccountTypeAPIKey, "grok-4.5", AccountTestModeGrokImage},
-		{PlatformGrok, AccountTypeAPIKey, "grok-4.5", AccountTestModeGrokVideo},
-		{PlatformGrok, AccountTypeAPIKey, "grok-4.5", AccountTestModeGrokTTS},
-		{PlatformGrok, AccountTypeAPIKey, "grok-4.5", AccountTestModeGrokSTT},
 		{PlatformGrok, AccountTypeAPIKey, "grok-4.5", AccountTestModeGrokRealtime},
-		{PlatformGrok, AccountTypeAPIKey, "alias", ""},
-		{PlatformOpenAI, AccountTypeAPIKey, "gpt-image-1", ""},
-		{PlatformOpenAI, AccountTypeOAuth, "gpt-image-2", ""},
 	} {
 		t.Run(tc.platform+tc.kind+tc.model+tc.mode, func(t *testing.T) {
 			account := reasoningTestOpenAIAccount()

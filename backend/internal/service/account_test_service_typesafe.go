@@ -21,7 +21,7 @@ const (
 // System One request. TypeSafe accounts never speak the Claude protocol, so
 // they must not fall through to testClaudeAccountConnection (which would send
 // the key to /v1/messages and could misclassify the account).
-func (s *AccountTestService) testTypeSafeAccountConnection(c *gin.Context, account *Account, prompt string) error {
+func (s *AccountTestService) testTypeSafeAccountConnection(c *gin.Context, account *Account, prompt string, effort ...string) error {
 	ctx := c.Request.Context()
 	if account.Type != AccountTypeAPIKey {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Unsupported account type: %s", account.Type))
@@ -39,7 +39,7 @@ func (s *AccountTestService) testTypeSafeAccountConnection(c *gin.Context, accou
 	if state == "" {
 		state = typeSafeTestDefaultState
 	}
-	payload, err := json.Marshal(map[string]any{
+	testPayload := map[string]any{
 		"model": typesafe.JevLatestModel,
 		"state": state,
 		"questions": map[string]any{
@@ -48,7 +48,12 @@ func (s *AccountTestService) testTypeSafeAccountConnection(c *gin.Context, accou
 				"instructions": "Is this text a connection test?",
 			},
 		},
-	})
+	}
+	// 测试入口强制附加原字段，由 TypeSafe 自行接受、忽略或拒绝。
+	if value := firstAccountTestEffort(effort); value != "" {
+		testPayload["reasoning_effort"] = value
+	}
+	payload, err := json.Marshal(testPayload)
 	if err != nil {
 		return s.sendErrorAndEnd(c, "Failed to create test payload")
 	}

@@ -386,9 +386,10 @@ func (s *AntigravityGatewayService) TestConnectionWithPrompt(ctx context.Context
 	}
 
 	// 模型映射
-	mappedModel := s.getMappedModel(account, modelID)
+	mappedModel := s.getMappedModelForThinkingLevel(account, modelID, firstAccountTestEffort(effort))
 	if mappedModel == "" {
-		return nil, fmt.Errorf("model %s not in whitelist", modelID)
+		// 测试允许自定义模型，由上游判断可用性，不修改正常网关白名单。
+		mappedModel = account.GetMappedModel(modelID)
 	}
 
 	// 构建请求体

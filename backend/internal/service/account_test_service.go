@@ -37,6 +37,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 	"go.uber.org/zap"
 )
 
@@ -454,7 +455,7 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 		return err
 	}
 	testOpts.ReasoningEffort = effort
-	// 尚无可验证字段契约的原生路径明确报错，不能把已选择的档位静默丢弃。
+	// 仅握手探测无法携带模型请求体，必须明确报错而非静默忽略档位。
 	if effort != "" {
 		if err := accountTestEffortProtocolError(account, modelID, mode); err != nil {
 			logAccountTestError(c, err.Error())
@@ -565,7 +566,7 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 	}
 
 	if account.IsTypeSafe() {
-		return s.testTypeSafeAccountConnection(c, account, prompt)
+		return s.testTypeSafeAccountConnection(c, account, prompt, effort)
 	}
 
 	return s.testClaudeAccountConnection(c, account, modelID, prompt, effort)
@@ -861,7 +862,8 @@ func (s *AccountTestService) testBedrockAccountConnection(c *gin.Context, ctx co
 	region := bedrockRuntimeRegion(account)
 	resolvedModelID, ok := ResolveBedrockModelID(account, testModelID)
 	if !ok {
-		return s.sendErrorAndEnd(c, fmt.Sprintf("Unsupported Bedrock model: %s", testModelID))
+		// 自定义 Bedrock 模型保留账号映射结果，由上游判断，不复用网关模型白名单。
+		resolvedModelID = account.GetMappedModel(testModelID)
 	}
 	testModelID = resolvedModelID
 
@@ -989,16 +991,12 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 
 	// Route to image generation test if an image model is selected
 	if isOpenAIImageModel(testModelID) {
-		// 国产 Responses 兼容入口也可能分流到原生图片端点，不能在此丢弃档位。
-		if resolvedEffort != "" && (account.Type == AccountTypeAPIKey || usesCodexDirectImages(testModelID)) {
-			return &AccountTestRequestError{Message: "OpenAI 原生图片测试暂无可验证的 effort 字段契约；未发起上游请求"}
-		}
 		imagePrompt := strings.TrimSpace(prompt)
 		if imagePrompt == "" {
 			imagePrompt = defaultOpenAIImageTestPrompt
 		}
 		if account.Type == "apikey" {
-			return s.testOpenAIImageAPIKey(c, ctx, account, testModelID, imagePrompt)
+			return s.testOpenAIImageAPIKey(c, ctx, account, testModelID, imagePrompt, resolvedEffort)
 		}
 		return s.testOpenAIImageOAuth(c, ctx, account, testModelID, imagePrompt, resolvedEffort)
 	}
@@ -1198,13 +1196,13 @@ func (s *AccountTestService) testGrokAccountConnection(c *gin.Context, account *
 	case AccountTestModeGrokSearch:
 		return s.testGrokWebSearch(c, ctx, account, authToken, prompt, opts.ReasoningEffort)
 	case AccountTestModeGrokTTS:
-		return s.testGrokTTS(c, ctx, account, authToken, prompt)
+		return s.testGrokTTS(c, ctx, account, authToken, prompt, opts.ReasoningEffort)
 	case AccountTestModeGrokSTT:
-		return s.testGrokSTT(c, ctx, account, authToken, opts.AudioDataURL)
+		return s.testGrokSTT(c, ctx, account, authToken, opts.AudioDataURL, opts.ReasoningEffort)
 	case AccountTestModeGrokRealtime:
 		return s.testGrokRealtime(c, ctx, account, authToken, modelID)
 	case AccountTestModeGrokImage:
-		return s.testGrokImageGeneration(c, ctx, account, authToken, resolveGrokImageTestModel(account, modelID), resolveGrokImagePrompt(prompt), opts.ImageDataURL)
+		return s.testGrokImageGeneration(c, ctx, account, authToken, resolveGrokImageTestModel(account, modelID), resolveGrokImagePrompt(prompt), opts.ImageDataURL, opts.ReasoningEffort)
 	case AccountTestModeGrokVideo:
 		return s.testGrokVideoGeneration(c, ctx, account, authToken, resolveGrokVideoTestModel(account, modelID), resolveGrokVideoPrompt(prompt), opts)
 	case AccountTestModeGrokText:
@@ -1230,7 +1228,7 @@ func (s *AccountTestService) testGrokAccountConnection(c *gin.Context, account *
 
 	switch {
 	case isGrokImageGenerationModel(testModelID):
-		return s.testGrokImageGeneration(c, ctx, account, authToken, testModelID, resolveGrokImagePrompt(prompt), opts.ImageDataURL)
+		return s.testGrokImageGeneration(c, ctx, account, authToken, testModelID, resolveGrokImagePrompt(prompt), opts.ImageDataURL, opts.ReasoningEffort)
 	case isGrokVideoGenerationModel(testModelID):
 		return s.testGrokVideoGeneration(c, ctx, account, authToken, testModelID, resolveGrokVideoPrompt(prompt), opts)
 	default:
@@ -1459,7 +1457,7 @@ func (s *AccountTestService) testGrokResponsesConnection(c *gin.Context, ctx con
 	return s.processOpenAIStream(c, resp.Body)
 }
 
-func (s *AccountTestService) testGrokImageGeneration(c *gin.Context, ctx context.Context, account *Account, authToken, modelID, prompt, imageDataURL string) error {
+func (s *AccountTestService) testGrokImageGeneration(c *gin.Context, ctx context.Context, account *Account, authToken, modelID, prompt, imageDataURL string, effort ...string) error {
 	// With a source image, prefer /images/edits; otherwise /images/generations.
 	endpoint := GrokMediaEndpointImagesGenerations
 	imageDataURL = strings.TrimSpace(imageDataURL)
@@ -1493,6 +1491,9 @@ func (s *AccountTestService) testGrokImageGeneration(c *gin.Context, ctx context
 		"prompt":          prompt,
 		"n":               1,
 		"response_format": "b64_json",
+	}
+	if value := firstAccountTestEffort(effort); value != "" {
+		payload["reasoning_effort"] = value
 	}
 	if hasSourceImage {
 		normalized, err := normalizeAccountTestImageDataURL(imageDataURL)
@@ -1604,6 +1605,9 @@ func (s *AccountTestService) testGrokVideoGeneration(c *gin.Context, ctx context
 		"duration":     6,
 		"aspect_ratio": "16:9",
 		"resolution":   "480p",
+	}
+	if opts.ReasoningEffort != "" {
+		payload["reasoning_effort"] = opts.ReasoningEffort
 	}
 	if img := strings.TrimSpace(opts.ImageDataURL); img != "" {
 		normalized, err := normalizeAccountTestImageDataURL(img)
@@ -1846,7 +1850,7 @@ User query:
 	return nil
 }
 
-func (s *AccountTestService) testGrokTTS(c *gin.Context, ctx context.Context, account *Account, authToken, text string) error {
+func (s *AccountTestService) testGrokTTS(c *gin.Context, ctx context.Context, account *Account, authToken, text string, effort ...string) error {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		text = defaultGrokTTSTestText
@@ -1870,6 +1874,9 @@ func (s *AccountTestService) testGrokTTS(c *gin.Context, ctx context.Context, ac
 	var lastBody string
 	var lastCode int
 	for _, payload := range payloads {
+		if value := firstAccountTestEffort(effort); value != "" {
+			payload["reasoning_effort"] = value
+		}
 		payloadBytes, _ := json.Marshal(payload)
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL, bytes.NewReader(payloadBytes))
 		if err != nil {
@@ -1903,7 +1910,8 @@ func (s *AccountTestService) testGrokTTS(c *gin.Context, ctx context.Context, ac
 			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 			return nil
 		}
-		if resp.StatusCode < 400 || resp.StatusCode >= 500 {
+		// 显式档位被拒绝时直接展示首个错误，不尝试其它探测参数。
+		if firstAccountTestEffort(effort) != "" || resp.StatusCode < 400 || resp.StatusCode >= 500 {
 			break
 		}
 	}
@@ -1912,7 +1920,7 @@ func (s *AccountTestService) testGrokTTS(c *gin.Context, ctx context.Context, ac
 
 // testGrokSTT posts audio to /v1/stt. When audioDataURL is set, uses the
 // uploaded file; otherwise a tiny synthetic silent WAV for connectivity only.
-func (s *AccountTestService) testGrokSTT(c *gin.Context, ctx context.Context, account *Account, authToken, audioDataURL string) error {
+func (s *AccountTestService) testGrokSTT(c *gin.Context, ctx context.Context, account *Account, authToken, audioDataURL string, effort ...string) error {
 	apiURL, err := buildGrokVoiceURL(account, s.cfg, "stt")
 	if err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Invalid Grok STT URL: %s", err.Error()))
@@ -1951,6 +1959,11 @@ func (s *AccountTestService) testGrokSTT(c *gin.Context, ctx context.Context, ac
 	}
 	_ = w.WriteField("model", "grok-stt")
 	_ = w.WriteField("language", "en")
+	if value := firstAccountTestEffort(effort); value != "" {
+		if err := w.WriteField("reasoning_effort", value); err != nil {
+			return s.sendErrorAndEnd(c, "写入 STT reasoning_effort 失败")
+		}
+	}
 	if err := w.Close(); err != nil {
 		return s.sendErrorAndEnd(c, "Failed to finalize STT multipart body")
 	}
@@ -3055,7 +3068,7 @@ func createOpenAIChatCompletionsTestPayload(modelID string, prompt string, effor
 }
 
 // createGrokResponsesTestPayload 用管理端题目和显式 reasoning effort 构造 xAI Responses 探测请求。
-// 只有通过档位校验的模型才会走到这里。
+// 仅校验档位枚举，不按模型能力过滤。
 func createGrokResponsesTestPayload(model string, prompt string, effort string) ([]byte, error) {
 	testPrompt := strings.TrimSpace(prompt)
 	if testPrompt == "" {
@@ -3301,7 +3314,7 @@ func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader)
 }
 
 // testOpenAIImageAPIKey tests OpenAI image generation using an API Key account.
-func (s *AccountTestService) testOpenAIImageAPIKey(c *gin.Context, ctx context.Context, account *Account, modelID, prompt string) error {
+func (s *AccountTestService) testOpenAIImageAPIKey(c *gin.Context, ctx context.Context, account *Account, modelID, prompt string, effort ...string) error {
 	authToken := account.GetOpenAIApiKey()
 	if authToken == "" {
 		return s.sendErrorAndEnd(c, "No API key available")
@@ -3331,6 +3344,9 @@ func (s *AccountTestService) testOpenAIImageAPIKey(c *gin.Context, ctx context.C
 		"model":  modelID,
 		"prompt": prompt,
 		"n":      1,
+	}
+	if value := firstAccountTestEffort(effort); value != "" {
+		payload["reasoning_effort"] = value
 	}
 	if size := account.OpenAIImageTestSize(); size != "" {
 		payload["size"] = size
@@ -3443,15 +3459,25 @@ func (s *AccountTestService) testOpenAIImageOAuth(c *gin.Context, ctx context.Co
 	}
 
 	direct := usesCodexDirectImages(upstreamModel)
-	if value := firstAccountTestEffort(effort); value != "" && !direct {
+	if value := firstAccountTestEffort(effort); value != "" {
 		var payload map[string]any
 		if err := json.Unmarshal(responsesBody, &payload); err != nil {
 			return s.sendErrorAndEnd(c, "Failed to decode image Responses request")
 		}
-		payload["reasoning"] = map[string]any{"effort": value}
+		if direct {
+			payload["reasoning_effort"] = value
+		} else {
+			payload["reasoning"] = map[string]any{"effort": value}
+		}
 		responsesBody, err = json.Marshal(payload)
 		if err != nil {
 			return s.sendErrorAndEnd(c, "Failed to encode image Responses effort")
+		}
+	} else if !direct {
+		// 公共图片构造器自带 medium；测试未选档位时不能代用户指定。
+		responsesBody, err = sjson.DeleteBytes(responsesBody, "reasoning.effort")
+		if err != nil {
+			return s.sendErrorAndEnd(c, "移除默认图片测试档位失败")
 		}
 	}
 	if direct {

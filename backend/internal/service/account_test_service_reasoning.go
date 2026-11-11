@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/tidwall/sjson"
 )
 
@@ -55,33 +54,11 @@ func setAccountTestAntigravityEffort(body []byte, effort string) ([]byte, error)
 	return sjson.SetBytes(body, "request.generationConfig.thinkingConfig.thinkingLevel", effort)
 }
 
-// accountTestEffortProtocolError 只拒绝没有可验证字段契约的实际路径，不按模型能力拦截。
-func accountTestEffortProtocolError(account *Account, modelID, mode string) error {
-	if account.IsTypeSafe() {
-		return &AccountTestRequestError{Message: "TypeSafe System One 协议暂无可验证的 reasoning_effort 字段契约，无法表达所选档位；未发起上游请求"}
-	}
-	if account.IsGrok() {
-		grokMode := normalizeGrokAccountTestMode(mode)
-		model := strings.TrimSpace(modelID)
-		if model == "" {
-			model = grokDefaultResponsesModel
-		}
-		model = account.GetMappedModel(model)
-		if isMediaAccountTestMode(grokMode) || grokMode == AccountTestModeDefault &&
-			(isGrokImageGenerationModel(model) || isGrokVideoGenerationModel(model)) {
-			return &AccountTestRequestError{Message: "Grok 原生图片、音视频和 realtime 测试暂无可验证的 effort 字段契约；未发起上游请求"}
-		}
-	}
-	// OpenAI OAuth 的 Responses image tool 可以表达 effort；原生图片端点不臆造字段。
-	if account.IsOpenAI() && normalizeAccountTestMode(mode) != AccountTestModeCompact {
-		model := modelID
-		if model == "" {
-			model = openai.DefaultTestModel
-		}
-		model = account.GetMappedModel(model)
-		if isOpenAIImageModel(model) && (account.Type == AccountTypeAPIKey || usesCodexDirectImages(model)) {
-			return &AccountTestRequestError{Message: "OpenAI 原生图片测试暂无可验证的 effort 字段契约；未发起上游请求"}
-		}
+// accountTestEffortProtocolError 仅拒绝没有模型请求体的握手探测，避免伪报档位生效。
+// 其余路径即使上游可能不识别字段，也按用户选值强制附加。
+func accountTestEffortProtocolError(account *Account, _ string, mode string) error {
+	if account.IsGrok() && normalizeGrokAccountTestMode(mode) == AccountTestModeGrokRealtime {
+		return &AccountTestRequestError{Message: "Grok realtime 测试仅执行 WebSocket 握手，没有模型请求体，无法透传 reasoning_effort；未发起上游请求"}
 	}
 	return nil
 }
