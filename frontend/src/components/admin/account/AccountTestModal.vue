@@ -118,7 +118,7 @@
         />
       </div>
 
-      <!-- 思考强度：当前模型/平台不支持时保留位置并禁用，明确本次不发送该参数 -->
+      <!-- 思考强度：所有平台/模型/账号类型/模式统一开放全部档位 -->
       <div class="space-y-1.5">
         <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
           {{ t('admin.accounts.reasoningEffortLabel') }}
@@ -126,15 +126,10 @@
         <Select
           v-model="selectedReasoningEffort"
           :options="reasoningEffortOptions"
-          :disabled="status === 'connecting' || !showReasoningEffort"
-          :placeholder="showReasoningEffort ? undefined : t('admin.accounts.reasoningEffortUnsupportedValue')"
+          :disabled="status === 'connecting'"
         />
         <p class="text-xs text-gray-500 dark:text-gray-400">
-          {{
-            showReasoningEffort
-              ? t('admin.accounts.reasoningEffortHint')
-              : t('admin.accounts.reasoningEffortUnsupportedHint')
-          }}
+          {{ t('admin.accounts.reasoningEffortHint') }}
         </p>
       </div>
 
@@ -658,35 +653,11 @@ const imageQuestionUnsupported = computed(
 const fileQuestionModelMismatch = computed(
   () => selectedQuestion.value?.type === 'file' && supportsImageTest.value
 )
-const effortMode = computed(() => {
-  if (isOpenAIAccount.value) return testMode.value
-  if (isGrokAccount.value) return grokTestMode.value
-  return 'default'
-})
-const reasoningEffortOptions = computed(() => {
-  const options = accountTestReasoningEffortOptions(
-    props.account,
-    selectedModelId.value,
-    effortMode.value
-  )
-  if (options.length === 0) return []
-  return [
-    { value: '', label: t('admin.accounts.reasoningEffortDefault') },
-    ...options.map((value) => ({ value, label: value }))
-  ]
-})
-const showReasoningEffort = computed(() => reasoningEffortOptions.value.length > 0)
-
-// 模型或测试模式切换后，清空已不再支持的档位，避免把旧 effort 发给上游。
-watch(reasoningEffortOptions, (options) => {
-  if (!selectedReasoningEffort.value) return
-  if (options.some((option) => option.value === selectedReasoningEffort.value)) return
-  console.info(
-    '[账号测试] 当前模型/模式不支持已选 reasoning_effort，已重置',
-    selectedReasoningEffort.value
-  )
-  selectedReasoningEffort.value = ''
-})
+// 全部平台/模型/账号类型/模式统一开放同一组档位，切换模型或模式不会丢失已选值。
+const reasoningEffortOptions = computed(() => [
+  { value: '', label: t('admin.accounts.reasoningEffortDefault') },
+  ...accountTestReasoningEffortOptions().map((value) => ({ value, label: value }))
+])
 
 // Model select only when the mode needs a model.
 const showModelSelect = computed(() => {
@@ -1179,20 +1150,6 @@ const startTest = async () => {
 
   const controller = new AbortController()
   abortController = controller
-
-  // 发送前二次校验：模型/模式切换后旧选项可能已失效，避免上游 400。
-  if (
-    selectedReasoningEffort.value &&
-    !reasoningEffortOptions.value.some(
-      (option) => option.value === selectedReasoningEffort.value
-    )
-  ) {
-    console.warn(
-      '[账号测试] 丢弃当前模型/模式下不支持的 reasoning_effort',
-      selectedReasoningEffort.value
-    )
-    selectedReasoningEffort.value = ''
-  }
 
   try {
     const requestBody: {

@@ -457,7 +457,7 @@ describe('AccountTestModal 题库与文件结果', () => {
     expect(JSON.parse(request.body).mode).toBe('default')
   })
 
-  it('模型切换会清空失效档位，发送前二次校验也会丢弃无效 effort', async () => {
+  it('切换模型不再重置已选档位，未知模型也会把选值发给上游', async () => {
     getAvailableModels.mockResolvedValue([
       { id: 'gpt-5.6', display_name: 'GPT-5.6' },
       { id: 'gpt-4o', display_name: 'GPT-4o' }
@@ -486,18 +486,47 @@ describe('AccountTestModal 题库与文件结果', () => {
 
     ;(wrapper.vm as any).selectedModelId = 'gpt-4o'
     await nextTick()
-    expect((wrapper.vm as any).showReasoningEffort).toBe(false)
-    expect((wrapper.vm as any).selectedReasoningEffort).toBe('')
+    expect((wrapper.vm as any).selectedReasoningEffort).toBe('max')
 
-    // 绕过 watch 直接注入无效档位，验证发送前兜底。
-    ;(wrapper.vm as any).selectedModelId = 'gpt-5.4'
-    await nextTick()
-    ;(wrapper.vm as any).selectedReasoningEffort = 'max'
     await (wrapper.vm as any).startTest()
     await flushPromises()
 
     const [, request] = (global.fetch as any).mock.calls[0]
-    expect(JSON.parse(request.body)).not.toHaveProperty('reasoning_effort')
+    expect(JSON.parse(request.body)).toMatchObject({
+      model_id: 'gpt-4o',
+      reasoning_effort: 'max'
+    })
+  })
+
+  it('切换测试模式不重置已选档位，compact 探测也带上选值', async () => {
+    getAvailableModels.mockResolvedValue([{ id: 'gpt-5.4', display_name: 'GPT-5.4' }])
+    global.fetch = vi.fn().mockResolvedValue(
+      createStreamResponse([{ type: 'test_complete', success: true }])
+    ) as any
+
+    const wrapper = mountModal({
+      id: 33,
+      name: 'OpenAI OAuth',
+      platform: 'openai',
+      type: 'oauth',
+      status: 'active'
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+
+    ;(wrapper.vm as any).selectedReasoningEffort = 'minimal'
+    ;(wrapper.vm as any).testMode = 'compact'
+    await nextTick()
+    expect((wrapper.vm as any).selectedReasoningEffort).toBe('minimal')
+
+    await (wrapper.vm as any).startTest()
+    await flushPromises()
+
+    const [, request] = (global.fetch as any).mock.calls[0]
+    expect(JSON.parse(request.body)).toMatchObject({
+      mode: 'compact',
+      reasoning_effort: 'minimal'
+    })
   })
 
   it('重开另一账号时丢弃旧账号的模型异步响应', async () => {

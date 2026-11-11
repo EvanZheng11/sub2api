@@ -228,7 +228,7 @@ describe('AccountTestModal 思考过程与尺寸', () => {
     expect(wrapper.find('details').exists()).toBe(false)
   })
 
-  it('不支持思考强度时保留区域并禁用下拉，说明本次不发送该参数', async () => {
+  it('TypeSafe 账号同样开放全部七档，不再显示不支持文案', async () => {
     const wrapper = mountModal({
       id: 10,
       name: 'TypeSafe Key',
@@ -239,13 +239,52 @@ describe('AccountTestModal 思考过程与尺寸', () => {
     await wrapper.setProps({ show: true })
     await flushPromises()
 
-    expect((wrapper.vm as any).showReasoningEffort).toBe(false)
-    expect(wrapper.text()).toContain('admin.accounts.reasoningEffortLabel')
-    expect(wrapper.text()).toContain('admin.accounts.reasoningEffortUnsupportedHint')
+    expect(wrapper.text()).not.toContain('admin.accounts.reasoningEffortUnsupportedHint')
+    expect(wrapper.text()).toContain('admin.accounts.reasoningEffortHint')
 
-    const effortSelect = findSelectWithText(wrapper, 'admin.accounts.reasoningEffortUnsupportedValue')
+    const effortSelect = findSelectWithText(wrapper, 'admin.accounts.reasoningEffortDefault')
     expect(effortSelect).toBeTruthy()
-    expect(effortSelect!.attributes('data-disabled')).toBe('yes')
+    expect(effortSelect!.attributes('data-disabled')).toBe('no')
+    expect(effortSelect!.findAll('option').map((option) => option.attributes('value'))).toEqual([
+      '',
+      'none',
+      'minimal',
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max'
+    ])
+  })
+
+  it('测试进行中禁用思考强度下拉，结束后恢复可选', async () => {
+    const stream = createControllableStream()
+    global.fetch = vi.fn().mockResolvedValue(stream.response) as any
+
+    const wrapper = mountModal({
+      id: 12,
+      name: 'OpenAI OAuth',
+      platform: 'openai',
+      type: 'oauth',
+      status: 'active'
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+
+    const run = (wrapper.vm as any).startTest()
+    await flushPromises()
+    expect(
+      findSelectWithText(wrapper, 'admin.accounts.reasoningEffortDefault')!.attributes('data-disabled')
+    ).toBe('yes')
+
+    stream.push('data: {"type":"test_complete","success":true}\n')
+    stream.end()
+    await run
+    await flushPromises()
+
+    expect(
+      findSelectWithText(wrapper, 'admin.accounts.reasoningEffortDefault')!.attributes('data-disabled')
+    ).toBe('no')
   })
 
   it('支持思考强度时仍可选择，且弹框加宽、终端加高', async () => {
@@ -259,7 +298,6 @@ describe('AccountTestModal 思考过程与尺寸', () => {
     await wrapper.setProps({ show: true })
     await flushPromises()
 
-    expect((wrapper.vm as any).showReasoningEffort).toBe(true)
     expect(wrapper.text()).toContain('admin.accounts.reasoningEffortHint')
 
     const effortSelect = findSelectWithText(wrapper, 'admin.accounts.reasoningEffortDefault')

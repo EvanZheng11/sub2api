@@ -62,7 +62,7 @@
         </p>
       </div>
 
-      <!-- 思考强度：当前模型/平台不支持时保留位置并禁用，明确本次不发送该参数 -->
+      <!-- 思考强度：所有平台/模型/账号类型/模式统一开放全部档位 -->
       <div class="space-y-1.5">
         <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
           {{ t('admin.accounts.reasoningEffortLabel') }}
@@ -70,15 +70,10 @@
         <Select
           v-model="selectedReasoningEffort"
           :options="reasoningEffortOptions"
-          :disabled="status === 'connecting' || !showReasoningEffort"
-          :placeholder="showReasoningEffort ? undefined : t('admin.accounts.reasoningEffortUnsupportedValue')"
+          :disabled="status === 'connecting'"
         />
         <p class="text-xs text-gray-500 dark:text-gray-400">
-          {{
-            showReasoningEffort
-              ? t('admin.accounts.reasoningEffortHint')
-              : t('admin.accounts.reasoningEffortUnsupportedHint')
-          }}
+          {{ t('admin.accounts.reasoningEffortHint') }}
         </p>
       </div>
 
@@ -276,7 +271,7 @@ import {
   revokeTestArtifact,
   type TestArtifact
 } from '@/utils/testArtifact'
-import type { Account, ClaudeModel } from '@/types'
+import type { ClaudeModel } from '@/types'
 
 const { t } = useI18n()
 
@@ -343,23 +338,11 @@ const selectedAccount = computed(
   () => accounts.value.find((account) => String(account.id) === selectedAccountId.value) ?? null
 )
 
-// 思考强度矩阵需要账号的平台/类型/model_mapping；用户侧账号列表只返回脱敏字段，
-// 这里用最小对象驱动同一套矩阵，mapping 缺失时按原始模型名判断。
-const effortAccount = computed<Account | null>(() => {
-  const account = selectedAccount.value
-  if (!account) return null
-  return { platform: account.platform, type: account.type, credentials: {} } as unknown as Account
-})
-
-const reasoningEffortOptions = computed(() => {
-  const options = accountTestReasoningEffortOptions(effortAccount.value, selectedModelId.value, 'default')
-  if (options.length === 0) return []
-  return [
-    { value: '', label: t('admin.accounts.reasoningEffortDefault') },
-    ...options.map((value) => ({ value, label: value }))
-  ]
-})
-const showReasoningEffort = computed(() => reasoningEffortOptions.value.length > 0)
+// 全部平台/模型/账号类型/模式统一开放同一组档位；账号切换或模型切换不会丢失已选值。
+const reasoningEffortOptions = computed(() => [
+  { value: '', label: t('admin.accounts.reasoningEffortDefault') },
+  ...accountTestReasoningEffortOptions().map((value) => ({ value, label: value }))
+])
 
 const canStart = computed(() => {
   if (status.value === 'connecting') return false
@@ -455,12 +438,6 @@ watch(selectedAccountId, () => {
   if (status.value === 'connecting') return
   resetState()
   void loadModels(loadSequence, selectedAccountId.value)
-})
-
-watch(reasoningEffortOptions, (options) => {
-  if (!selectedReasoningEffort.value) return
-  if (options.some((option) => option.value === selectedReasoningEffort.value)) return
-  selectedReasoningEffort.value = ''
 })
 
 watch(
@@ -587,14 +564,6 @@ const startTest = async () => {
 
   const controller = new AbortController()
   abortController = controller
-
-  // 发送前二次校验：模型/账号切换后旧档位可能已失效，避免上游 400。
-  if (
-    selectedReasoningEffort.value &&
-    !reasoningEffortOptions.value.some((option) => option.value === selectedReasoningEffort.value)
-  ) {
-    selectedReasoningEffort.value = ''
-  }
 
   const requestBody: {
     model_id: string

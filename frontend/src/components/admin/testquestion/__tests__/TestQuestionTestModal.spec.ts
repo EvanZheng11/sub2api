@@ -119,4 +119,76 @@ describe('TestQuestionTestModal 题库测试', () => {
     expect(body.model_id).toBe('gpt-5.4')
     expect(body.reasoning_effort).toBe('high')
   })
+
+  it('antigravity 账号同样开放全部七档并把选值发给上游', async () => {
+    listAccounts.mockResolvedValue([
+      { id: 31, name: 'AntiGravity', platform: 'antigravity', type: 'oauth', status: 'active' }
+    ])
+    listAccountModels.mockResolvedValue([
+      { id: 'claude-opus-4-7', display_name: 'Claude Opus 4.7' }
+    ])
+    global.fetch = vi.fn().mockResolvedValue(
+      createStreamResponse([{ type: 'test_complete', success: true }])
+    ) as any
+
+    const wrapper = mountModal()
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+
+    expect(
+      ((wrapper.vm as any).reasoningEffortOptions as Array<{ value: string }>).map((o) => o.value)
+    ).toEqual(['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
+
+    ;(wrapper.vm as any).selectedReasoningEffort = 'max'
+    await (wrapper.vm as any).startTest()
+    await flushPromises()
+
+    const body = JSON.parse((global.fetch as any).mock.calls[0][1].body)
+    expect(body.model_id).toBe('claude-opus-4-7')
+    expect(body.reasoning_effort).toBe('max')
+  })
+
+  it('切换账号或重新加载模型不重置已选档位', async () => {
+    listAccounts.mockResolvedValue([
+      { id: 21, name: '账号A', platform: 'openai', type: 'oauth', status: 'active' },
+      { id: 22, name: '账号B', platform: 'typesafe', type: 'apikey', status: 'active' }
+    ])
+    listAccountModels.mockResolvedValue([{ id: 'gpt-4o', display_name: 'GPT-4o' }])
+    global.fetch = vi.fn().mockResolvedValue(
+      createStreamResponse([{ type: 'test_complete', success: true }])
+    ) as any
+
+    const wrapper = mountModal()
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+
+    ;(wrapper.vm as any).selectedReasoningEffort = 'low'
+    ;(wrapper.vm as any).selectedAccountId = '22'
+    await flushPromises()
+
+    expect((wrapper.vm as any).selectedReasoningEffort).toBe('low')
+    await (wrapper.vm as any).startTest()
+    await flushPromises()
+
+    const body = JSON.parse((global.fetch as any).mock.calls[0][1].body)
+    expect(body.reasoning_effort).toBe('low')
+  })
+
+  it('默认档位不发送 reasoning_effort', async () => {
+    global.fetch = vi.fn().mockResolvedValue(
+      createStreamResponse([{ type: 'test_complete', success: true }])
+    ) as any
+
+    const wrapper = mountModal()
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+
+    expect((wrapper.vm as any).selectedReasoningEffort).toBe('')
+    await (wrapper.vm as any).startTest()
+    await flushPromises()
+
+    expect(JSON.parse((global.fetch as any).mock.calls[0][1].body)).not.toHaveProperty(
+      'reasoning_effort'
+    )
+  })
 })

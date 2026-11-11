@@ -223,4 +223,88 @@ describe('AccountTestModal', () => {
       mode: 'compact'
     })
   })
+
+  // 用户要求两个测试弹框强制全开：平台、账号类型、模型名都不再限制档位。
+  const allLevels = ['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+  const effortCases: Array<{ title: string; account: Record<string, unknown>; model: string }> = [
+    {
+      title: '未知模型 gpt-4o',
+      account: { id: 51, name: 'OpenAI OAuth', platform: 'openai', type: 'oauth', status: 'active' },
+      model: 'gpt-4o'
+    },
+    {
+      title: '自定义模型名',
+      account: { id: 52, name: '私有网关', platform: 'openai', type: 'apikey', status: 'active' },
+      model: 'my-private-model'
+    },
+    {
+      title: 'TypeSafe',
+      account: { id: 53, name: 'TypeSafe Key', platform: 'typesafe', type: 'apikey', status: 'active' },
+      model: 'claude-opus-4-7'
+    },
+    {
+      title: 'Antigravity',
+      account: { id: 54, name: 'AntiGravity', platform: 'antigravity', type: 'oauth', status: 'active' },
+      model: 'claude-opus-4-7'
+    },
+    {
+      title: '国产多协议',
+      account: { id: 55, name: '智谱', platform: 'zhipu', type: 'apikey', status: 'active' },
+      model: 'glm-4.7'
+    },
+    {
+      title: 'Bedrock',
+      account: { id: 56, name: 'Bedrock', platform: 'anthropic', type: 'bedrock', status: 'active' },
+      model: 'claude-opus-4-7'
+    }
+  ]
+
+  it.each(effortCases)('$title 账号开放全部档位并把选值发给上游', async ({ account, model }) => {
+    getAvailableModels.mockResolvedValue([{ id: model, display_name: model }])
+    global.fetch = vi.fn().mockResolvedValue(
+      createStreamResponse(['data: {"type":"test_complete","success":true}\n'])
+    ) as any
+
+    const wrapper = mountModal(account)
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+
+    expect(
+      ((wrapper.vm as any).reasoningEffortOptions as Array<{ value: string }>).map((o) => o.value)
+    ).toEqual(allLevels)
+
+    ;(wrapper.vm as any).selectedReasoningEffort = 'xhigh'
+    await (wrapper.vm as any).startTest()
+    await flushPromises()
+
+    const [, request] = (global.fetch as any).mock.calls[0]
+    expect(JSON.parse(request.body)).toMatchObject({
+      model_id: model,
+      reasoning_effort: 'xhigh'
+    })
+  })
+
+  it('选择默认档位时不发送 reasoning_effort', async () => {
+    getAvailableModels.mockResolvedValue([{ id: 'gpt-4o', display_name: 'GPT-4o' }])
+    global.fetch = vi.fn().mockResolvedValue(
+      createStreamResponse(['data: {"type":"test_complete","success":true}\n'])
+    ) as any
+
+    const wrapper = mountModal({
+      id: 57,
+      name: 'OpenAI OAuth',
+      platform: 'openai',
+      type: 'oauth',
+      status: 'active'
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+
+    expect((wrapper.vm as any).selectedReasoningEffort).toBe('')
+    await (wrapper.vm as any).startTest()
+    await flushPromises()
+
+    const [, request] = (global.fetch as any).mock.calls[0]
+    expect(JSON.parse(request.body)).not.toHaveProperty('reasoning_effort')
+  })
 })

@@ -172,7 +172,7 @@ describe('TestQuestionTestModal 思考过程与尺寸', () => {
     expect(wrapper.find('details').exists()).toBe(false)
   })
 
-  it('不支持思考强度时保留区域并禁用下拉，说明本次不发送该参数', async () => {
+  it('Antigravity 账号同样开放全部七档，不再显示不支持文案', async () => {
     listAccounts.mockResolvedValue([
       { id: 22, name: 'AntiGravity', platform: 'antigravity', type: 'oauth', status: 'active' }
     ])
@@ -181,13 +181,22 @@ describe('TestQuestionTestModal 思考过程与尺寸', () => {
     await wrapper.setProps({ show: true })
     await flushPromises()
 
-    expect((wrapper.vm as any).showReasoningEffort).toBe(false)
-    expect(wrapper.text()).toContain('admin.accounts.reasoningEffortLabel')
-    expect(wrapper.text()).toContain('admin.accounts.reasoningEffortUnsupportedHint')
+    expect(wrapper.text()).not.toContain('admin.accounts.reasoningEffortUnsupportedHint')
+    expect(wrapper.text()).toContain('admin.accounts.reasoningEffortHint')
 
-    const effortSelect = findSelectWithText(wrapper, 'admin.accounts.reasoningEffortUnsupportedValue')
+    const effortSelect = findSelectWithText(wrapper, 'admin.accounts.reasoningEffortDefault')
     expect(effortSelect).toBeTruthy()
-    expect(effortSelect!.attributes('data-disabled')).toBe('yes')
+    expect(effortSelect!.attributes('data-disabled')).toBe('no')
+    expect(effortSelect!.findAll('option').map((option) => option.attributes('value'))).toEqual([
+      '',
+      'none',
+      'minimal',
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max'
+    ])
   })
 
   it('支持思考强度时仍可选择，且弹框加宽、终端加高', async () => {
@@ -195,7 +204,6 @@ describe('TestQuestionTestModal 思考过程与尺寸', () => {
     await wrapper.setProps({ show: true })
     await flushPromises()
 
-    expect((wrapper.vm as any).showReasoningEffort).toBe(true)
     expect(wrapper.text()).toContain('admin.accounts.reasoningEffortHint')
 
     const effortSelect = findSelectWithText(wrapper, 'admin.accounts.reasoningEffortDefault')

@@ -1662,10 +1662,8 @@ export default {
       testPromptHint: 'Default questions come from the backend seed and remain editable after selection.',
       reasoningEffortLabel: 'Reasoning effort',
       reasoningEffortDefault: 'Default',
-      reasoningEffortHint: '"Default" omits reasoning_effort.',
-      reasoningEffortUnsupportedValue: 'Not supported',
-      reasoningEffortUnsupportedHint:
-        'This model or platform cannot choose a reasoning effort, so this test does not send the parameter.',
+      reasoningEffortHint:
+        'All levels are available. "Default" sends no parameter; a selected level is sent per the API protocol and the upstream decides whether to accept it.',
       thinkingProcess: 'Thinking process',
       testQuestions: {
         selectLabel: 'Test question',
