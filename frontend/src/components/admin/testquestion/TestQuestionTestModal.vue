@@ -2,7 +2,7 @@
   <BaseDialog
     :show="show"
     :title="t('admin.testQuestions.test.title')"
-    width="normal"
+    width="wide"
     @close="handleClose"
   >
     <div class="space-y-4">
@@ -62,18 +62,23 @@
         </p>
       </div>
 
-      <!-- 思考强度 -->
-      <div v-if="showReasoningEffort" class="space-y-1.5">
+      <!-- 思考强度：当前模型/平台不支持时保留位置并禁用，明确本次不发送该参数 -->
+      <div class="space-y-1.5">
         <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
           {{ t('admin.accounts.reasoningEffortLabel') }}
         </label>
         <Select
           v-model="selectedReasoningEffort"
           :options="reasoningEffortOptions"
-          :disabled="status === 'connecting'"
+          :disabled="status === 'connecting' || !showReasoningEffort"
+          :placeholder="showReasoningEffort ? undefined : t('admin.accounts.reasoningEffortUnsupportedValue')"
         />
         <p class="text-xs text-gray-500 dark:text-gray-400">
-          {{ t('admin.accounts.reasoningEffortHint') }}
+          {{
+            showReasoningEffort
+              ? t('admin.accounts.reasoningEffortHint')
+              : t('admin.accounts.reasoningEffortUnsupportedHint')
+          }}
         </p>
       </div>
 
@@ -81,7 +86,7 @@
       <div class="relative">
         <div
           ref="terminalRef"
-          class="max-h-[240px] min-h-[120px] overflow-y-auto rounded-xl border border-gray-700 bg-gray-900 p-4 font-mono text-sm dark:border-gray-800 dark:bg-black"
+          class="max-h-[48vh] min-h-[240px] overflow-y-auto rounded-xl border border-gray-700 bg-gray-900 p-4 font-mono text-sm dark:border-gray-800 dark:bg-black"
         >
           <div v-if="status === 'idle'" class="flex items-center gap-2 text-gray-500">
             <Icon name="play" size="sm" :stroke-width="2" />
@@ -95,6 +100,22 @@
           <div v-for="(line, index) in outputLines" :key="index" :class="line.class">
             {{ line.text }}
           </div>
+
+          <!-- 思考过程：流式期间展开，测试结束或出错后自动收起；不写入正文 -->
+          <details
+            v-if="thinkingText"
+            :open="thinkingOpen"
+            class="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/5"
+          >
+            <summary class="cursor-pointer select-none px-2 py-1 text-xs text-amber-300">
+              {{ t('admin.accounts.thinkingProcess') }}
+            </summary>
+            <div
+              class="whitespace-pre-wrap break-words border-t border-amber-500/20 px-2 py-1 text-gray-400"
+            >
+              {{ thinkingText }}
+            </div>
+          </details>
 
           <div v-if="streamingContent" class="text-green-400">
             {{ streamingContent }}<span class="animate-pulse">_</span>
@@ -282,6 +303,9 @@ const terminalRef = ref<HTMLElement | null>(null)
 const status = ref<'idle' | 'connecting' | 'success' | 'error'>('idle')
 const outputLines = ref<OutputLine[]>([])
 const streamingContent = ref('')
+// 思考过程与正文分开存放：thinking 事件只追加到这里，结束/出错后自动收起。
+const thinkingText = ref('')
+const thinkingOpen = ref(false)
 const responseText = ref('')
 const errorMessage = ref('')
 
@@ -363,6 +387,8 @@ const resetState = () => {
   status.value = 'idle'
   outputLines.value = []
   streamingContent.value = ''
+  thinkingText.value = ''
+  thinkingOpen.value = false
   responseText.value = ''
   errorMessage.value = ''
   generatedImages.value = []
@@ -482,6 +508,14 @@ const handleEvent = (event: {
         void scrollToBottom()
       }
       break
+    // 思考增量：单独累积，不写入正文与 responseText。
+    case 'thinking':
+      if (event.text) {
+        thinkingText.value += event.text
+        thinkingOpen.value = true
+        void scrollToBottom()
+      }
+      break
     case 'image':
       if (event.image_url) {
         generatedImages.value.push({ url: event.image_url, mimeType: event.mime_type })
@@ -504,6 +538,8 @@ const handleEvent = (event: {
       if (event.text) addLine(event.text, 'text-cyan-300')
       break
     case 'test_complete':
+      // 思考结束后自动收起，避免干扰正文查看。
+      thinkingOpen.value = false
       if (streamingContent.value) {
         addLine(streamingContent.value, 'text-green-300')
         streamingContent.value = ''
@@ -525,6 +561,7 @@ const handleEvent = (event: {
       }
       break
     case 'error':
+      thinkingOpen.value = false
       status.value = 'error'
       errorMessage.value = event.error || t('common.unknownError')
       if (streamingContent.value) {
@@ -624,6 +661,7 @@ const startTest = async () => {
 
     if (runId !== runSequence) return
     if (status.value === 'connecting') {
+      thinkingOpen.value = false
       status.value = 'error'
       errorMessage.value = t('admin.accounts.streamEnded')
       addLine(t('admin.accounts.errorPrefix', { message: errorMessage.value }), 'text-red-400')
@@ -634,6 +672,7 @@ const startTest = async () => {
       status.value = 'idle'
       return
     }
+    thinkingOpen.value = false
     status.value = 'error'
     const message = error instanceof Error ? error.message : t('common.unknownError')
     errorMessage.value = message

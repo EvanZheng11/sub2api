@@ -1756,7 +1756,10 @@ export default {
       testPromptHint: '默认题目来自后端题库种子，选择后可继续编辑。',
       reasoningEffortLabel: '思考强度',
       reasoningEffortDefault: '默认',
-      reasoningEffortHint: '“默认”不传 reasoning_effort；仅对支持的平台显示。',
+      reasoningEffortHint: '“默认”不传 reasoning_effort。',
+      reasoningEffortUnsupportedValue: '不支持',
+      reasoningEffortUnsupportedHint: '当前模型或平台不支持选择思考强度，本次测试不会发送该参数。',
+      thinkingProcess: '思考过程',
       testQuestions: {
         selectLabel: '测试题目',
         placeholder: '选择题库中的题目',
