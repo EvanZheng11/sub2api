@@ -369,7 +369,7 @@ func (s *AntigravityGatewayService) TestConnection(ctx context.Context, account 
 }
 
 // TestConnectionWithPrompt 测试 Antigravity 账号连接，支持为图片生成模型指定测试提示词。
-func (s *AntigravityGatewayService) TestConnectionWithPrompt(ctx context.Context, account *Account, modelID string, prompt string) (*TestConnectionResult, error) {
+func (s *AntigravityGatewayService) TestConnectionWithPrompt(ctx context.Context, account *Account, modelID string, prompt string, effort ...string) (*TestConnectionResult, error) {
 
 	// 获取 token
 	if s.tokenProvider == nil {
@@ -400,6 +400,14 @@ func (s *AntigravityGatewayService) TestConnectionWithPrompt(ctx context.Context
 	}
 	if err != nil {
 		return nil, fmt.Errorf("构建请求失败: %w", err)
+	}
+
+	// 仅测试入口强制传入档位；在协议转换后写入，避免转换器按模型规则改写或丢弃。
+	if value := firstAccountTestEffort(effort); value != "" {
+		requestBody, err = setAccountTestAntigravityEffort(requestBody, value)
+		if err != nil {
+			return nil, fmt.Errorf("写入测试 thinkingLevel 失败: %w", err)
+		}
 	}
 
 	// 代理 URL

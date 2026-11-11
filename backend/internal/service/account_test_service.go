@@ -447,13 +447,20 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 	}
 	bindAccountTestPlatform(c, account)
 
-	// 在任何 SSE 写入前完成 effort 校验：未知档位/不支持平台返回 400，而不是静默忽略。
+	// 在任何 SSE 写入前校验标准枚举；不按平台或模型限制测试档位。
 	effort, err := resolveAccountTestReasoningEffort(account, modelID, mode, testOpts.ReasoningEffort)
 	if err != nil {
 		logAccountTestError(c, err.Error())
 		return err
 	}
 	testOpts.ReasoningEffort = effort
+	// 尚无可验证字段契约的原生路径明确报错，不能把已选择的档位静默丢弃。
+	if effort != "" {
+		if err := accountTestEffortProtocolError(account, modelID, mode); err != nil {
+			logAccountTestError(c, err.Error())
+			return err
+		}
+	}
 
 	// compact 不兼容组合必须在任何 SSE 写入前拒绝。
 	if err := validateAccountTestCompactMode(account, modelID, prompt, mode); err != nil {
@@ -526,13 +533,13 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 	if account.RoutesProtocolByInbound() {
 		switch account.GetAPIProtocol() {
 		case APIProtocolAdaptive:
-			return s.testCNProviderAdaptiveConnection(c, account, modelID, prompt)
+			return s.testCNProviderAdaptiveConnection(c, account, modelID, prompt, effort)
 		case APIProtocolResponses:
 			return s.testOpenAIAccountConnection(c, account, modelID, prompt, normalizeAccountTestMode(mode), effort)
 		case APIProtocolChatCompletions:
-			return s.testCNProviderChatCompletionsConnection(c, account, modelID, prompt)
+			return s.testCNProviderChatCompletionsConnection(c, account, modelID, prompt, effort)
 		case APIProtocolAnthropic:
-			return s.testCNProviderAnthropicConnection(c, account, modelID, prompt)
+			return s.testCNProviderAnthropicConnection(c, account, modelID, prompt, effort)
 		}
 	}
 
@@ -549,12 +556,12 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 	}
 
 	if account.Platform == PlatformAntigravity {
-		return s.routeAntigravityTest(c, account, modelID, prompt)
+		return s.routeAntigravityTest(c, account, modelID, prompt, effort)
 	}
 
 	// 按模型分流的多模型聚合平台（OpenCode、Command Code 等）。
 	if account.routesByModel() {
-		return s.testModelRoutedAccountConnection(c, account, modelID, prompt)
+		return s.testModelRoutedAccountConnection(c, account, modelID, prompt, effort)
 	}
 
 	if account.IsTypeSafe() {
@@ -572,7 +579,7 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 // overrides that catalog. Falling through to the generic Claude tester used
 // credentials.base_url + /v1/messages?beta=true, which 404s as HTML on
 // https://opencode.ai/zen/go/v1/v1/messages.
-func (s *AccountTestService) testModelRoutedAccountConnection(c *gin.Context, account *Account, modelID string, prompt string) error {
+func (s *AccountTestService) testModelRoutedAccountConnection(c *gin.Context, account *Account, modelID string, prompt string, effort ...string) error {
 	testModelID := strings.TrimSpace(modelID)
 	if testModelID == "" {
 		testModelID = account.providerDefaultTestModel()
@@ -591,15 +598,15 @@ func (s *AccountTestService) testModelRoutedAccountConnection(c *gin.Context, ac
 	}
 	switch protocol {
 	case APIProtocolAnthropic:
-		return s.testCNProviderAnthropicConnection(c, account, testModelID, prompt)
+		return s.testCNProviderAnthropicConnection(c, account, testModelID, prompt, effort...)
 	case APIProtocolResponses:
-		return s.testModelRoutedResponsesConnection(c, account, testModelID, prompt)
+		return s.testModelRoutedResponsesConnection(c, account, testModelID, prompt, effort...)
 	default:
-		return s.testCNProviderChatCompletionsConnection(c, account, testModelID, prompt)
+		return s.testCNProviderChatCompletionsConnection(c, account, testModelID, prompt, effort...)
 	}
 }
 
-func (s *AccountTestService) testModelRoutedResponsesConnection(c *gin.Context, account *Account, testModelID string, prompt string) error {
+func (s *AccountTestService) testModelRoutedResponsesConnection(c *gin.Context, account *Account, testModelID string, prompt string, effort ...string) error {
 	authToken := strings.TrimSpace(account.GetOpenAIProtocolAPIKey())
 	if authToken == "" {
 		return s.sendErrorAndEnd(c, "No API key available")
@@ -610,10 +617,10 @@ func (s *AccountTestService) testModelRoutedResponsesConnection(c *gin.Context, 
 	c.Writer.Header().Set("X-Accel-Buffering", "no")
 	c.Writer.Flush()
 	s.sendEvent(c, TestEvent{Type: "test_start", Model: testModelID})
-	return s.testCNProviderAdaptiveResponsesConnection(c, account, testModelID, authToken, prompt)
+	return s.testCNProviderAdaptiveResponsesConnection(c, account, testModelID, authToken, prompt, effort...)
 }
 
-func (s *AccountTestService) testCNProviderChatCompletionsConnection(c *gin.Context, account *Account, modelID string, prompt string) error {
+func (s *AccountTestService) testCNProviderChatCompletionsConnection(c *gin.Context, account *Account, modelID string, prompt string, effort ...string) error {
 	testModelID := strings.TrimSpace(modelID)
 	if testModelID == "" {
 		testModelID = account.providerDefaultTestModel()
@@ -634,7 +641,7 @@ func (s *AccountTestService) testCNProviderChatCompletionsConnection(c *gin.Cont
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Invalid base URL: %s", err.Error()))
 	}
 
-	return s.testOpenAIChatCompletionsConnection(c, account, testModelID, prompt, normalizedBaseURL, authToken, "")
+	return s.testOpenAIChatCompletionsConnection(c, account, testModelID, prompt, normalizedBaseURL, authToken, firstAccountTestEffort(effort))
 }
 
 // testClaudeAccountConnection tests an Anthropic Claude account's connection
@@ -654,7 +661,7 @@ func (s *AccountTestService) testClaudeAccountConnection(c *gin.Context, account
 
 	// Bedrock accounts use a separate test path
 	if account.IsBedrock() {
-		return s.testBedrockAccountConnection(c, ctx, account, testModelID, prompt)
+		return s.testBedrockAccountConnection(c, ctx, account, testModelID, prompt, effort)
 	}
 	if account.Type == AccountTypeServiceAccount {
 		return s.testClaudeVertexServiceAccountConnection(c, ctx, account, testModelID, prompt, effort)
@@ -850,7 +857,7 @@ func (s *AccountTestService) testClaudeVertexServiceAccountConnection(c *gin.Con
 }
 
 // testBedrockAccountConnection tests a Bedrock (SigV4 or API Key) account using non-streaming invoke
-func (s *AccountTestService) testBedrockAccountConnection(c *gin.Context, ctx context.Context, account *Account, testModelID string, prompt string) error {
+func (s *AccountTestService) testBedrockAccountConnection(c *gin.Context, ctx context.Context, account *Account, testModelID string, prompt string, effort ...string) error {
 	region := bedrockRuntimeRegion(account)
 	resolvedModelID, ok := ResolveBedrockModelID(account, testModelID)
 	if !ok {
@@ -885,6 +892,9 @@ func (s *AccountTestService) testBedrockAccountConnection(c *gin.Context, ctx co
 		},
 		"max_tokens":  accountTestOutputBudgetForModel(bedrockPrompt, accountTestBedrockProbeMaxTokens, 0),
 		"temperature": 1,
+	}
+	if value := firstAccountTestEffort(effort); value != "" {
+		bedrockPayload["output_config"] = map[string]any{"effort": value}
 	}
 	bedrockBody, _ := json.Marshal(bedrockPayload)
 
@@ -974,11 +984,15 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	// (post-#5641 semantics: compact_model_mapping is /responses/compact-only).
 	testModelID = account.GetMappedModel(testModelID)
 	if mode == AccountTestModeCompact {
-		return s.testOpenAICompactConnection(c, account, testModelID)
+		return s.testOpenAICompactConnection(c, account, testModelID, resolvedEffort)
 	}
 
 	// Route to image generation test if an image model is selected
 	if isOpenAIImageModel(testModelID) {
+		// 国产 Responses 兼容入口也可能分流到原生图片端点，不能在此丢弃档位。
+		if resolvedEffort != "" && (account.Type == AccountTypeAPIKey || usesCodexDirectImages(testModelID)) {
+			return &AccountTestRequestError{Message: "OpenAI 原生图片测试暂无可验证的 effort 字段契约；未发起上游请求"}
+		}
 		imagePrompt := strings.TrimSpace(prompt)
 		if imagePrompt == "" {
 			imagePrompt = defaultOpenAIImageTestPrompt
@@ -986,7 +1000,7 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 		if account.Type == "apikey" {
 			return s.testOpenAIImageAPIKey(c, ctx, account, testModelID, imagePrompt)
 		}
-		return s.testOpenAIImageOAuth(c, ctx, account, testModelID, imagePrompt)
+		return s.testOpenAIImageOAuth(c, ctx, account, testModelID, imagePrompt, resolvedEffort)
 	}
 
 	credentialAccount := account
@@ -1182,7 +1196,7 @@ func (s *AccountTestService) testGrokAccountConnection(c *gin.Context, account *
 	// Explicit standalone / media modes always win over model id.
 	switch mode {
 	case AccountTestModeGrokSearch:
-		return s.testGrokWebSearch(c, ctx, account, authToken, prompt)
+		return s.testGrokWebSearch(c, ctx, account, authToken, prompt, opts.ReasoningEffort)
 	case AccountTestModeGrokTTS:
 		return s.testGrokTTS(c, ctx, account, authToken, prompt)
 	case AccountTestModeGrokSTT:
@@ -1737,7 +1751,7 @@ func (s *AccountTestService) emitGrokVideoResult(c *gin.Context, ctx context.Con
 	return nil
 }
 
-func (s *AccountTestService) testGrokWebSearch(c *gin.Context, ctx context.Context, account *Account, authToken, query string) error {
+func (s *AccountTestService) testGrokWebSearch(c *gin.Context, ctx context.Context, account *Account, authToken, query string, effort ...string) error {
 	query = strings.TrimSpace(query)
 	if query == "" {
 		query = defaultGrokSearchTestQuery
@@ -1765,6 +1779,9 @@ User query:
 		"include": []string{"web_search_call.action.sources"},
 		"store":   false,
 		"stream":  false,
+	}
+	if value := firstAccountTestEffort(effort); value != "" {
+		payload["reasoning"] = map[string]any{"effort": value}
 	}
 	payloadBytes, _ := json.Marshal(payload)
 
@@ -2351,7 +2368,7 @@ func (s *AccountTestService) testOpenAIChatCompletionsConnection(
 // /responses with a compaction_trigger input item) and persists the resulting
 // capability state on the account. The legacy unary /responses/compact
 // endpoint has been sunset upstream (404, #5598/#5624) and is no longer probed.
-func (s *AccountTestService) testOpenAICompactConnection(c *gin.Context, account *Account, testModelID string) error {
+func (s *AccountTestService) testOpenAICompactConnection(c *gin.Context, account *Account, testModelID string, effort ...string) error {
 	ctx := c.Request.Context()
 	credentialAccount := account
 	if account.IsShadow() {
@@ -2404,7 +2421,11 @@ func (s *AccountTestService) testOpenAICompactConnection(c *gin.Context, account
 	if isOAuth {
 		testModelID = normalizeOpenAIModelForUpstream(credentialAccount, testModelID)
 	}
-	payloadBytes, _ := json.Marshal(createOpenAICompactProbePayload(testModelID, isOAuth))
+	payload := createOpenAICompactProbePayload(testModelID, isOAuth)
+	if value := firstAccountTestEffort(effort); value != "" {
+		payload["reasoning"] = map[string]any{"effort": value}
+	}
+	payloadBytes, _ := json.Marshal(payload)
 	if !agentIdentityTaskRecoveryWasTried(ctx) {
 		s.sendEvent(c, TestEvent{Type: "test_start", Model: testModelID})
 	}
@@ -2478,7 +2499,7 @@ func (s *AccountTestService) testOpenAICompactConnection(c *gin.Context, account
 			return s.sendErrorAndEnd(c, fmt.Sprintf("Agent Identity task recovery failed: %s", err.Error()))
 		}
 		c.Request = c.Request.WithContext(markAgentIdentityTaskRecoveryTried(ctx))
-		return s.testOpenAICompactConnection(c, account, testModelID)
+		return s.testOpenAICompactConnection(c, account, testModelID, effort...)
 	}
 
 	compactionFound := openAICompactProbeFoundCompactionItem(body)
@@ -2633,20 +2654,20 @@ func (s *AccountTestService) testGeminiAccountConnection(c *gin.Context, account
 
 // routeAntigravityTest 路由 Antigravity 账号的测试请求。
 // APIKey 类型走原生协议（与 gateway_handler 路由一致），OAuth/Upstream 走 CRS 中转。
-func (s *AccountTestService) routeAntigravityTest(c *gin.Context, account *Account, modelID string, prompt string) error {
+func (s *AccountTestService) routeAntigravityTest(c *gin.Context, account *Account, modelID string, prompt string, effort ...string) error {
 	if account.Type == AccountTypeAPIKey {
 		if strings.HasPrefix(modelID, "gemini-") {
-			return s.testGeminiAccountConnection(c, account, modelID, prompt, "")
+			return s.testGeminiAccountConnection(c, account, modelID, prompt, firstAccountTestEffort(effort))
 		}
-		return s.testClaudeAccountConnection(c, account, modelID, prompt, "")
+		return s.testClaudeAccountConnection(c, account, modelID, prompt, firstAccountTestEffort(effort))
 	}
-	return s.testAntigravityAccountConnection(c, account, modelID, prompt)
+	return s.testAntigravityAccountConnection(c, account, modelID, prompt, effort...)
 }
 
 // testAntigravityAccountConnection tests an Antigravity account's connection
 // 支持 Claude 和 Gemini 两种协议，使用非流式请求。
 // 空 prompt 由 antigravityTestPrompt 兜底为 "hi"，自定义题目原样带入上游请求。
-func (s *AccountTestService) testAntigravityAccountConnection(c *gin.Context, account *Account, modelID string, prompt string) error {
+func (s *AccountTestService) testAntigravityAccountConnection(c *gin.Context, account *Account, modelID string, prompt string, effort ...string) error {
 	ctx := c.Request.Context()
 
 	testModelID := antigravityConnectionTestModel(modelID)
@@ -2666,7 +2687,7 @@ func (s *AccountTestService) testAntigravityAccountConnection(c *gin.Context, ac
 	s.sendEvent(c, TestEvent{Type: "test_start", Model: testModelID})
 
 	// 调用 AntigravityGatewayService.TestConnectionWithPrompt（复用协议转换逻辑）
-	result, err := s.antigravityGatewayService.TestConnectionWithPrompt(ctx, account, testModelID, prompt)
+	result, err := s.antigravityGatewayService.TestConnectionWithPrompt(ctx, account, testModelID, prompt, effort...)
 	if err != nil {
 		return s.sendErrorAndEnd(c, err.Error())
 	}
@@ -2841,6 +2862,9 @@ func createGeminiTestPayload(modelID string, prompt string, effort ...string) []
 					"aspectRatio": "1:1",
 				},
 			},
+		}
+		if resolvedEffort != "" {
+			payload["generationConfig"].(map[string]any)["thinkingConfig"] = map[string]any{"thinkingLevel": resolvedEffort}
 		}
 		bytes, _ := json.Marshal(payload)
 		return bytes
@@ -3377,7 +3401,7 @@ func (s *AccountTestService) testOpenAIImageAPIKey(c *gin.Context, ctx context.C
 }
 
 // OAuth 图片测试与正式转发共用 Codex Images / Responses 分流规则。
-func (s *AccountTestService) testOpenAIImageOAuth(c *gin.Context, ctx context.Context, account *Account, modelID, prompt string) error {
+func (s *AccountTestService) testOpenAIImageOAuth(c *gin.Context, ctx context.Context, account *Account, modelID, prompt string, effort ...string) error {
 	credentialAccount := account
 	if account.IsShadow() {
 		resolved, err := resolveCredentialAccount(ctx, s.accountRepo, account)
@@ -3419,6 +3443,17 @@ func (s *AccountTestService) testOpenAIImageOAuth(c *gin.Context, ctx context.Co
 	}
 
 	direct := usesCodexDirectImages(upstreamModel)
+	if value := firstAccountTestEffort(effort); value != "" && !direct {
+		var payload map[string]any
+		if err := json.Unmarshal(responsesBody, &payload); err != nil {
+			return s.sendErrorAndEnd(c, "Failed to decode image Responses request")
+		}
+		payload["reasoning"] = map[string]any{"effort": value}
+		responsesBody, err = json.Marshal(payload)
+		if err != nil {
+			return s.sendErrorAndEnd(c, "Failed to encode image Responses effort")
+		}
+	}
 	if direct {
 		s.sendEvent(c, TestEvent{Type: "content", Text: fmt.Sprintf("Calling Codex /images/generations; image model: %s\n", upstreamModel)})
 	} else {
