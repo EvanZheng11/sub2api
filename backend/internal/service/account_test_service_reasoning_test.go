@@ -214,19 +214,19 @@ func TestResolveAccountTestReasoningEffort(t *testing.T) {
 	}{
 		{name: "claude catalog accepts high", account: claudeAccount, model: "claude-opus-5", effort: "high", want: "high"},
 		{name: "claude rejects unknown level", account: claudeAccount, model: "claude-opus-5", effort: "banana", wantErr: "reasoning_effort"},
-		{name: "claude model without catalog rejects", account: claudeAccount, model: "claude-3-5-sonnet", effort: "high", wantErr: "不支持"},
+		{name: "claude model without catalog forced", account: claudeAccount, model: "claude-3-5-sonnet", effort: "high", want: "high"},
 		{name: "openai gpt-5 accepts high", account: openAIAccount, model: "gpt-5.4", effort: "high", want: "high"},
-		{name: "openai model without max rejects max", account: openAIAccount, model: "gpt-5.4", effort: "max", wantErr: "reasoning_effort"},
+		{name: "openai model without max forced", account: openAIAccount, model: "gpt-5.4", effort: "max", want: "max"},
 		{name: "openai max-capable model accepts max", account: openAIAccount, model: "gpt-5.6", effort: "max", want: "max"},
-		{name: "openai non reasoning model rejects", account: openAIAccount, model: "gpt-4o", effort: "high", wantErr: "不支持"},
-		{name: "openai compact mode rejects", account: openAIAccount, model: "gpt-5.4", mode: AccountTestModeCompact, effort: "high", wantErr: "不支持"},
+		{name: "openai non reasoning model forced", account: openAIAccount, model: "gpt-4o", effort: "high", want: "high"},
+		{name: "openai compact mode forced", account: openAIAccount, model: "gpt-5.4", mode: AccountTestModeCompact, effort: "high", want: "high"},
 		{name: "gemini 3 accepts high", account: geminiAccount, model: "gemini-3.1-pro-preview", effort: "high", want: "high"},
-		{name: "gemini 2.5 rejects", account: geminiAccount, model: "gemini-2.5-flash", effort: "high", wantErr: "不支持"},
+		{name: "gemini 2.5 forced", account: geminiAccount, model: "gemini-2.5-flash", effort: "high", want: "high"},
 		{name: "grok 4.5 accepts high", account: grokAccount, model: "grok-4.5", effort: "high", want: "high"},
 		{name: "grok 4.6 accepts xhigh", account: grokAccount, model: "grok-4.6", effort: "xhigh", want: "xhigh"},
-		{name: "grok 4.5 rejects xhigh", account: grokAccount, model: "grok-4.5", effort: "xhigh", wantErr: "reasoning_effort"},
-		{name: "grok image mode rejects", account: grokAccount, model: "grok-4.5", mode: AccountTestModeGrokImage, effort: "high", wantErr: "不支持"},
-		{name: "cn provider rejects", account: cnAccount, model: "glm-4.7", effort: "high", wantErr: "不支持"},
+		{name: "grok 4.5 forced xhigh", account: grokAccount, model: "grok-4.5", effort: "xhigh", want: "xhigh"},
+		{name: "grok image mode enum accepted before protocol check", account: grokAccount, model: "grok-4.5", mode: AccountTestModeGrokImage, effort: "high", want: "high"},
+		{name: "cn provider forced", account: cnAccount, model: "glm-4.7", effort: "high", want: "high"},
 	}
 
 	for _, tc := range cases {
@@ -279,28 +279,22 @@ func TestTestAccountConnectionRejectsUnknownEffortBeforeSSE(t *testing.T) {
 	require.Empty(t, recorder.Body.String())
 }
 
-// gpt-6.1-sol 复用网关既有校验：minimal/none 被明确禁用，测试矩阵不得给出该档位，
-// 直传非法档位必须在写入 SSE 之前按 400 级错误拒绝，不能静默降级成其它档位。
-func TestTestAccountConnectionRejectsGPT61SolMinimalBeforeSSE(t *testing.T) {
-	account := reasoningTestOpenAIAccount()
-	for _, model := range []string{"gpt-6.1-sol", "openai/gpt-6.1-sol_minimal", "gpt-6.1-sol-low"} {
-		support, ok := accountTestReasoningSupportFor(account, model, AccountTestModeDefault)
-		require.True(t, ok, model)
-		require.Equal(t, []string{"low", "medium", "high", "xhigh", "max"}, support.Options, model)
+// 测试入口强制开放所有标准档位；即使模型通常禁用该值，也让上游裁决，不降档重试。
+func TestTestAccountConnectionForcesAllStandardEfforts(t *testing.T) {
+	for _, effort := range []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", ""} {
+		t.Run(effort, func(t *testing.T) {
+			account := reasoningTestOpenAIAccount()
+			upstream := &httpUpstreamRecorder{resp: newJSONResponse(400, `{"error":{"message":"unsupported effort"}}`)}
+			svc := reasoningTestService(account, upstream)
+			c, recorder := newTestContext()
+			err := svc.TestAccountConnection(c, account.ID, "gpt-6.1-sol", "hello", "", AccountTestOptions{ReasoningEffort: effort})
+			require.ErrorContains(t, err, "unsupported effort")
+			require.Len(t, upstream.requests, 1)
+			require.Equal(t, effort, gjson.GetBytes(upstream.lastBody, "reasoning.effort").String())
+			require.Equal(t, effort != "", gjson.GetBytes(upstream.lastBody, "reasoning").Exists())
+			require.Contains(t, recorder.Body.String(), "unsupported effort")
+		})
 	}
-
-	gin.SetMode(gin.TestMode)
-	upstream := &httpUpstreamRecorder{}
-	svc := reasoningTestService(account, upstream)
-	c, recorder := newTestContext()
-
-	err := svc.TestAccountConnection(c, account.ID, "gpt-6.1-sol", "hello", "", AccountTestOptions{ReasoningEffort: "minimal"})
-	require.Error(t, err)
-	var reqErr *AccountTestRequestError
-	require.True(t, errors.As(err, &reqErr))
-	require.Contains(t, reqErr.Error(), "reasoning_effort")
-	require.Nil(t, upstream.lastReq)
-	require.Empty(t, recorder.Body.String())
 }
 
 func TestTestAccountConnectionOpenAIResponsesUsesRealPromptAndEffort(t *testing.T) {
