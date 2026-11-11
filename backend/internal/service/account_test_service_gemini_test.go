@@ -52,6 +52,9 @@ func TestProcessGeminiStream_EmitsImageEvent(t *testing.T) {
 	require.NoError(t, err)
 
 	body := recorder.Body.String()
+	responseText, errMsg := parseTestSSEOutput(body)
+	require.Empty(t, errMsg)
+	require.Equal(t, "ok", responseText)
 	require.Contains(t, body, "\"type\":\"content\"")
 	require.Contains(t, body, "\"text\":\"ok\"")
 	require.Contains(t, body, "\"type\":\"image\"")

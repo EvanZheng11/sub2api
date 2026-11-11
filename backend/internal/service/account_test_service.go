@@ -2919,7 +2919,12 @@ func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader)
 						for _, part := range parts {
 							if partMap, ok := part.(map[string]any); ok {
 								if text, ok := partMap["text"].(string); ok && text != "" {
-									s.sendEvent(c, TestEvent{Type: "content", Text: text})
+									// thought 只在明确为 true 时算思考；缺省或其它类型仍当正文。
+									if thought, ok := partMap["thought"].(bool); ok && thought {
+										s.sendEvent(c, TestEvent{Type: "thinking", Text: text})
+									} else {
+										s.sendEvent(c, TestEvent{Type: "content", Text: text})
+									}
 								}
 								if inlineData, ok := partMap["inlineData"].(map[string]any); ok {
 									mimeType, _ := inlineData["mimeType"].(string)
@@ -3043,6 +3048,35 @@ func createGrokResponsesTestPayload(model string, prompt string, effort string) 
 	return json.Marshal(payload)
 }
 
+// emitClaudeTestDelta 把 Anthropic content_block_delta 拆成 thinking 或 content。
+// thinking_delta 只在 thinking 非空时转发；text 仍只走 content。
+// requireNonEmptyText 用来保住两条调用方原来对空 text 的不同处理。
+func (s *AccountTestService) emitClaudeTestDelta(c *gin.Context, delta map[string]any, requireNonEmptyText bool) {
+	deltaType, _ := delta["type"].(string)
+	if deltaType == "thinking_delta" {
+		if thinking, ok := delta["thinking"].(string); ok && thinking != "" {
+			s.sendEvent(c, TestEvent{Type: "thinking", Text: thinking})
+		}
+		return
+	}
+	text, ok := delta["text"].(string)
+	if !ok || (requireNonEmptyText && text == "") {
+		return
+	}
+	s.sendEvent(c, TestEvent{Type: "content", Text: text})
+}
+
+// emitChatCompletionsTestText 从 delta 或 message 中拆出思考与正文。
+// reasoning_content 不是字符串、或为空时不发 thinking，避免把对象误当成思考文本。
+func (s *AccountTestService) emitChatCompletionsTestText(c *gin.Context, fields map[string]any) {
+	if reasoning, ok := fields["reasoning_content"].(string); ok && reasoning != "" {
+		s.sendEvent(c, TestEvent{Type: "thinking", Text: reasoning})
+	}
+	if text, ok := fields["content"].(string); ok && text != "" {
+		s.sendEvent(c, TestEvent{Type: "content", Text: text})
+	}
+}
+
 // processClaudeStream processes the SSE stream from Claude API
 func (s *AccountTestService) processClaudeStream(c *gin.Context, body io.Reader) error {
 	reader := bufio.NewReader(body)
@@ -3078,9 +3112,7 @@ func (s *AccountTestService) processClaudeStream(c *gin.Context, body io.Reader)
 		switch eventType {
 		case "content_block_delta":
 			if delta, ok := data["delta"].(map[string]any); ok {
-				if text, ok := delta["text"].(string); ok {
-					s.sendEvent(c, TestEvent{Type: "content", Text: text})
-				}
+				s.emitClaudeTestDelta(c, delta, false)
 			}
 		case "message_stop":
 			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
@@ -3157,14 +3189,10 @@ func (s *AccountTestService) processOpenAIChatCompletionsStream(c *gin.Context, 
 				continue
 			}
 			if delta, ok := choice["delta"].(map[string]any); ok {
-				if text, ok := delta["content"].(string); ok && text != "" {
-					s.sendEvent(c, TestEvent{Type: "content", Text: text})
-				}
+				s.emitChatCompletionsTestText(c, delta)
 			}
 			if message, ok := choice["message"].(map[string]any); ok {
-				if text, ok := message["content"].(string); ok && text != "" {
-					s.sendEvent(c, TestEvent{Type: "content", Text: text})
-				}
+				s.emitChatCompletionsTestText(c, message)
 			}
 			if finishReason, ok := choice["finish_reason"].(string); ok && finishReason != "" {
 				seenFinish = true
@@ -3217,6 +3245,11 @@ func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader)
 			// OpenAI Responses API uses "delta" field for text content
 			if delta, ok := data["delta"].(string); ok && delta != "" {
 				s.sendEvent(c, TestEvent{Type: "content", Text: delta})
+			}
+		case "response.reasoning_text.delta", "response.reasoning_summary_text.delta":
+			// 思考增量单独转发，不进入 content，避免污染正文与历史。
+			if delta, ok := data["delta"].(string); ok && delta != "" {
+				s.sendEvent(c, TestEvent{Type: "thinking", Text: delta})
 			}
 		case "response.completed", "response.done":
 			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})

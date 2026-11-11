@@ -208,6 +208,8 @@ func (r *accountTestRecorder) capture(event TestEvent) {
 	switch event.Type {
 	case "content":
 		r.text.WriteString(event.Text)
+	case "thinking":
+		// 思考过程只实时转发给客户端，不写入 response_text。
 	case "image":
 		r.appendMedia(TestRecordFileKindImage, event.MimeType, event.ImageURL)
 	case "audio":
