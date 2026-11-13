@@ -116,6 +116,13 @@ func RegisterUserRoutes(
 			testCenter.POST("/accounts/:id/test", h.TestCenter.TestAccount)
 		}
 
+		// 定时测试只读：全部计划与结果可见，查看不消耗账号额度；不挂载写入或执行入口。
+		scheduledTests := authenticated.Group("/scheduled-test-plans")
+		{
+			scheduledTests.GET("", h.Admin.ScheduledTest.List)
+			scheduledTests.GET("/:id/results", h.Admin.ScheduledTest.ListResults)
+		}
+
 		// 使用记录（聚合统计属重查询，叠加更严格的按用户限流）
 		usage := authenticated.Group("/usage")
 		usage.Use(panelRateLimiter.Heavy())

@@ -2,11 +2,13 @@ package admin
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/Wei-Shaw/sub2api/internal/util/logredact"
 	"github.com/gin-gonic/gin"
 )
 
@@ -78,7 +80,7 @@ type updateScheduledTestPlanRequest struct {
 	AutoRecover     *bool   `json:"auto_recover"`
 }
 
-// List GET /admin/scheduled-test-plans，可按题库 ID 筛选。
+// List 供管理员及登录用户只读查询全部计划，可按题库 ID 筛选。
 func (h *ScheduledTestHandler) List(c *gin.Context) {
 	var questionID *int64
 	if raw, present := c.GetQuery("test_question_id"); present {
@@ -91,7 +93,8 @@ func (h *ScheduledTestHandler) List(c *gin.Context) {
 	}
 	plans, err := h.scheduledTestSvc.ListPlans(c.Request.Context(), questionID)
 	if err != nil {
-		response.InternalError(c, err.Error())
+		log.Printf("[定时测试] 查询计划失败: %s", logredact.RedactText(err.Error(), "api_key", "authorization"))
+		response.InternalError(c, "查询定时测试计划失败")
 		return
 	}
 	if plans == nil {
@@ -217,10 +220,10 @@ func (h *ScheduledTestHandler) Delete(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "deleted"})
 }
 
-// ListResults GET /admin/scheduled-test-plans/:id/results
+// ListResults 供管理员及登录用户只读查询计划结果。
 func (h *ScheduledTestHandler) ListResults(c *gin.Context) {
 	planID, err := strconv.ParseInt(c.Param("id"), 10, 64)
-	if err != nil {
+	if err != nil || planID <= 0 {
 		response.BadRequest(c, "invalid plan id")
 		return
 	}
@@ -229,11 +232,19 @@ func (h *ScheduledTestHandler) ListResults(c *gin.Context) {
 	if l, err := strconv.Atoi(c.Query("limit")); err == nil && l > 0 {
 		limit = l
 	}
+	// 结果可能包含内联媒体，限制单次查询数量，不能由调用方无限放大。
+	if limit > 100 {
+		limit = 100
+	}
 
 	results, err := h.scheduledTestSvc.ListResults(c.Request.Context(), planID, limit)
 	if err != nil {
-		response.InternalError(c, err.Error())
+		log.Printf("[定时测试] 查询结果失败 plan=%d: %s", planID, logredact.RedactText(err.Error(), "api_key", "authorization"))
+		response.InternalError(c, "查询定时测试结果失败")
 		return
+	}
+	if results == nil {
+		results = []*service.ScheduledTestResult{}
 	}
 	c.JSON(http.StatusOK, results)
 }
