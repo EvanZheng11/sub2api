@@ -55,6 +55,10 @@ func (r *scheduledPlanStub) ClaimRun(_ context.Context, _ *ScheduledTestPlan, _,
 	return func() { r.mu.Lock(); defer r.mu.Unlock(); r.claimed = false }, true, nil
 }
 
+func (r *scheduledPlanStub) ClaimManualRun(ctx context.Context, p *ScheduledTestPlan, now time.Time) (func(), bool, error) {
+	return r.ClaimRun(ctx, p, now, time.Time{})
+}
+
 type scheduledResultStub struct {
 	ScheduledTestResultRepository
 	result *ScheduledTestResult

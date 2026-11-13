@@ -78,6 +78,15 @@ func (r *scheduledTestPlanRepository) UpdateAfterRun(ctx context.Context, id int
 // ClaimRun 在专用连接上持有会话锁，长测试跨 tick/实例也不会重复启动。
 // 不持有长事务；进程退出时 PostgreSQL 自动释放锁。执行前 CAS 推进到期时间，失败不会热循环。
 func (r *scheduledTestPlanRepository) ClaimRun(ctx context.Context, p *service.ScheduledTestPlan, now, next time.Time) (func(), bool, error) {
+	return r.claimRun(ctx, p, now, &next)
+}
+
+func (r *scheduledTestPlanRepository) ClaimManualRun(ctx context.Context, p *service.ScheduledTestPlan, now time.Time) (func(), bool, error) {
+	return r.claimRun(ctx, p, now, nil)
+}
+
+// 手动和定时执行必须在同一专用会话上使用同一 advisory key。
+func (r *scheduledTestPlanRepository) claimRun(ctx context.Context, p *service.ScheduledTestPlan, now time.Time, next *time.Time) (func(), bool, error) {
 	conn, err := r.db.Conn(ctx)
 	if err != nil {
 		return nil, false, err
@@ -107,9 +116,16 @@ func (r *scheduledTestPlanRepository) ClaimRun(ctx context.Context, p *service.S
 			_ = conn.Close()
 		})
 	}
-	res, err := conn.ExecContext(ctx, `UPDATE scheduled_test_plans
+	var res sql.Result
+	if next == nil {
+		// 不写 updated_at：这是配置 CAS 版本，手动运行本身不使旧 cron 扫描失效。
+		res, err = conn.ExecContext(ctx, `UPDATE scheduled_test_plans
+ SET last_run_at=$2 WHERE id=$1 AND updated_at=$3`, p.ID, now, p.UpdatedAt)
+	} else {
+		res, err = conn.ExecContext(ctx, `UPDATE scheduled_test_plans
  SET last_run_at=$2, next_run_at=$3, updated_at=NOW()
- WHERE id=$1 AND enabled=true AND next_run_at <= $2 AND updated_at=$4`, p.ID, now, next, p.UpdatedAt)
+ WHERE id=$1 AND enabled=true AND next_run_at <= $2 AND updated_at=$4`, p.ID, now, *next, p.UpdatedAt)
+	}
 	if err != nil {
 		release()
 		return nil, false, err

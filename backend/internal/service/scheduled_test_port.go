@@ -61,6 +61,8 @@ type ScheduledTestPlanRepository interface {
 	List(ctx context.Context, questionID *int64) ([]*ScheduledTestPlan, error)
 	// ClaimRun 跨实例独占计划，并在调用上游前推进 next_run_at；release 必须调用。
 	ClaimRun(ctx context.Context, plan *ScheduledTestPlan, now, next time.Time) (release func(), claimed bool, err error)
+	// ClaimManualRun 使用同一锁，允许暂停计划；只对配置版本做 CAS，不改变原定频率。
+	ClaimManualRun(ctx context.Context, plan *ScheduledTestPlan, now time.Time) (release func(), claimed bool, err error)
 	Update(ctx context.Context, plan *ScheduledTestPlan) (*ScheduledTestPlan, error)
 	Delete(ctx context.Context, id int64) error
 	UpdateAfterRun(ctx context.Context, id int64, lastRunAt time.Time, nextRunAt time.Time) error

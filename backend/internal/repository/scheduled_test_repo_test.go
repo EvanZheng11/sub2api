@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 	"time"
 
@@ -53,6 +54,48 @@ func TestScheduledClaimRunSQL(t *testing.T) {
 				release()
 			} else {
 				require.Nil(t, release)
+			}
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
+
+func TestScheduledManualClaimSQL(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		locked bool
+		count  int64
+		err    error
+	}{
+		{"暂停计划也允许执行", true, 1, nil},
+		{"同计划已锁", false, 0, nil},
+		{"配置CAS失败", true, 0, nil},
+		{"写入失败释放", true, 0, errors.New("write failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			require.NoError(t, err)
+			defer db.Close()
+			now := time.Now()
+			p := &service.ScheduledTestPlan{ID: 12, UpdatedAt: now.Add(-time.Hour)}
+			key := `hashtextextended('scheduled_test_plan:' || $1::text, 0)`
+			mock.ExpectQuery(regexp.QuoteMeta(`SELECT pg_try_advisory_lock(` + key + `)`)).WithArgs(p.ID).WillReturnRows(sqlmock.NewRows([]string{"locked"}).AddRow(tc.locked))
+			if tc.locked {
+				// 精确验证没有 enabled/next_run_at/updated_at 的写入。
+				exec := mock.ExpectExec(regexp.QuoteMeta(`UPDATE scheduled_test_plans SET last_run_at=$2 WHERE id=$1 AND updated_at=$3`)).WithArgs(p.ID, now, p.UpdatedAt)
+				if tc.err != nil {
+					exec.WillReturnError(tc.err)
+				} else {
+					exec.WillReturnResult(sqlmock.NewResult(0, tc.count))
+				}
+				mock.ExpectQuery(regexp.QuoteMeta(`SELECT pg_advisory_unlock(` + key + `)`)).WithArgs(p.ID).WillReturnRows(sqlmock.NewRows([]string{"unlocked"}).AddRow(true))
+			}
+			release, claimed, err := NewScheduledTestPlanRepository(db).ClaimManualRun(context.Background(), p, now)
+			require.Equal(t, tc.err != nil, err != nil)
+			require.Equal(t, tc.locked && tc.count == 1, claimed)
+			if claimed {
+				release()
+				release()
 			}
 			require.NoError(t, mock.ExpectationsWereMet())
 		})
@@ -124,6 +167,9 @@ func TestScheduledRepositoryTemporaryPostgres(t *testing.T) {
 	_, claimed, err = plans.ClaimRun(ctx, p, now.Add(2*time.Minute), now.Add(3*time.Minute))
 	require.NoError(t, err)
 	require.False(t, claimed)
+	_, manualClaimed, err := plans.ClaimManualRun(ctx, p, now)
+	require.NoError(t, err)
+	require.False(t, manualClaimed, "cron 持锁时 manual 不能执行")
 	release()
 	// 旧扫描的快照即便已释放也不能重复抢占。
 	_, claimed, err = plans.ClaimRun(ctx, p, now.Add(2*time.Minute), now.Add(3*time.Minute))
@@ -133,6 +179,22 @@ func TestScheduledRepositoryTemporaryPostgres(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, p.NextRunAt.After(now))
 	require.NotNil(t, p.LastRunAt)
+	before := *p
+	release, claimed, err = plans.ClaimManualRun(ctx, p, now.Add(time.Second))
+	require.NoError(t, err)
+	require.True(t, claimed)
+	_, claimed, err = plans.ClaimRun(ctx, p, now.Add(2*time.Minute), now.Add(3*time.Minute))
+	require.NoError(t, err)
+	require.False(t, claimed, "manual 持锁时 cron 不能执行")
+	_, claimed, err = plans.ClaimManualRun(ctx, p, now)
+	require.NoError(t, err)
+	require.False(t, claimed)
+	release()
+	p, err = plans.GetByID(ctx, p.ID)
+	require.NoError(t, err)
+	require.Equal(t, before.NextRunAt, p.NextRunAt)
+	require.Equal(t, before.Enabled, p.Enabled)
+	require.Equal(t, before.UpdatedAt, p.UpdatedAt)
 	release, claimed, err = plans.ClaimRun(ctx, p, now.Add(2*time.Minute), now.Add(3*time.Minute))
 	require.NoError(t, err)
 	require.True(t, claimed, "释放后新快照在下个周期可以执行")
@@ -162,4 +224,29 @@ func TestScheduledRepositoryTemporaryPostgres(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, history)
 	require.NoError(t, plans.Delete(ctx, p.ID))
+	paused, err := plans.Create(ctx, &service.ScheduledTestPlan{AccountID: 1, ModelID: "legacy", CronExpression: "*/5 * * * *", Enabled: false, MaxResults: 50, NextRunAt: &due})
+	require.NoError(t, err)
+	pausedBefore := *paused
+	claimCtx, cancel := context.WithCancel(ctx)
+	release, claimed, err = plans.ClaimManualRun(claimCtx, paused, now)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	cancel()
+	release() // 取消后的释放使用独立 context。
+	after, err := plans.GetByID(ctx, paused.ID)
+	require.NoError(t, err)
+	require.False(t, after.Enabled)
+	require.Equal(t, pausedBefore.NextRunAt, after.NextRunAt)
+	require.Equal(t, pausedBefore.CronExpression, after.CronExpression)
+	release, claimed, err = plans.ClaimManualRun(ctx, after, now)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	release()
+	stale := *after
+	after.ModelID = "changed-model"
+	_, err = plans.Update(ctx, after)
+	require.NoError(t, err)
+	_, claimed, err = plans.ClaimManualRun(ctx, &stale, now)
+	require.NoError(t, err)
+	require.False(t, claimed, "配置更新后旧快照不能执行")
 }

@@ -24,6 +24,12 @@ type ScheduledTestRunnerService struct {
 	startOnce sync.Once
 	stopOnce  sync.Once
 	runMu     sync.Mutex
+
+	// cron 与手动任务共用额度，避免两套 worker 同时占满锁连接。
+	slots      chan struct{}
+	jobsMu     sync.Mutex
+	jobs       map[string]*scheduledTestJob
+	activeCron map[int64]bool
 }
 
 // NewScheduledTestRunnerService creates a new runner.
@@ -34,12 +40,20 @@ func NewScheduledTestRunnerService(
 	rateLimitSvc *RateLimitService,
 	cfg *config.Config,
 ) *ScheduledTestRunnerService {
+	workers := scheduledTestDefaultMaxWorkers
+	// 每条锁连接至少配一条执行/记账连接，所有入口共享此上限。
+	if cfg != nil && cfg.Database.MaxOpenConns > 0 && cfg.Database.MaxOpenConns < workers*2 {
+		workers = cfg.Database.MaxOpenConns / 2
+	}
 	return &ScheduledTestRunnerService{
 		planRepo:       planRepo,
 		scheduledSvc:   scheduledSvc,
 		accountTestSvc: accountTestSvc,
 		rateLimitSvc:   rateLimitSvc,
 		cfg:            cfg,
+		slots:          make(chan struct{}, workers),
+		jobs:           make(map[string]*scheduledTestJob),
+		activeCron:     make(map[int64]bool),
 	}
 }
 
@@ -109,21 +123,15 @@ func (s *ScheduledTestRunnerService) runScheduled() {
 
 	logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] found %d due plans", len(plans))
 
-	workers := scheduledTestDefaultMaxWorkers
-	// 每个计划持有一条锁连接，至少为执行/记账保留同等数量的连接。
-	if s.cfg != nil && s.cfg.Database.MaxOpenConns > 0 && s.cfg.Database.MaxOpenConns < workers*2 {
-		workers = s.cfg.Database.MaxOpenConns / 2
-	}
-	if workers < 1 {
+	if cap(s.slots) < 1 {
 		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] database pool requires at least 2 connections")
 		return
 	}
-	sem := make(chan struct{}, workers)
 	var wg sync.WaitGroup
 
 	for _, plan := range plans {
 		select {
-		case sem <- struct{}{}:
+		case s.slots <- struct{}{}:
 		case <-ctx.Done():
 			wg.Wait()
 			return
@@ -131,8 +139,8 @@ func (s *ScheduledTestRunnerService) runScheduled() {
 		wg.Add(1)
 		go func(p *ScheduledTestPlan) {
 			defer wg.Done()
-			defer func() { <-sem }()
-			s.runOnePlan(ctx, p)
+			defer func() { <-s.slots }()
+			s.runClaimedCronPlan(ctx, p)
 		}(plan)
 	}
 
@@ -140,6 +148,28 @@ func (s *ScheduledTestRunnerService) runScheduled() {
 }
 
 func (s *ScheduledTestRunnerService) runOnePlan(ctx context.Context, plan *ScheduledTestPlan) {
+	select {
+	case s.slots <- struct{}{}:
+		defer func() { <-s.slots }()
+	default:
+		return
+	}
+	s.runClaimedCronPlan(ctx, plan)
+}
+
+func (s *ScheduledTestRunnerService) runClaimedCronPlan(ctx context.Context, plan *ScheduledTestPlan) {
+	s.jobsMu.Lock()
+	if s.activeCron[plan.ID] {
+		s.jobsMu.Unlock()
+		return
+	}
+	s.activeCron[plan.ID] = true
+	s.jobsMu.Unlock()
+	defer func() {
+		s.jobsMu.Lock()
+		delete(s.activeCron, plan.ID)
+		s.jobsMu.Unlock()
+	}()
 	// 先推进时间再执行，失败也不会在下一 tick 无界重跑；会话锁覆盖整个长测试。
 	now := time.Now()
 	nextRun, err := computeNextRun(plan.CronExpression, now)
@@ -155,21 +185,30 @@ func (s *ScheduledTestRunnerService) runOnePlan(ctx context.Context, plan *Sched
 		return
 	}
 	defer release()
+	_, _ = s.executePlan(ctx, plan)
+}
+
+// 两种入口共用执行、独立保存 context 与 autoRecover；上游测试失败由 result 表达。
+func (s *ScheduledTestRunnerService) executePlan(ctx context.Context, plan *ScheduledTestPlan) (*ScheduledTestResult, error) {
 	result, err := s.accountTestSvc.RunScheduledTest(ctx, plan)
-	if err != nil {
-		result = &ScheduledTestResult{Status: "failed", ErrorMessage: err.Error(), StartedAt: now, FinishedAt: time.Now(), ModelID: plan.ModelID, ReasoningEffort: plan.ReasoningEffort, TestQuestionID: plan.TestQuestionID, Media: []ScheduledTestMedia{}}
+	if err != nil || result == nil {
+		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] plan=%d stage=execute failed error_type=%T", plan.ID, err)
+		return nil, errScheduledTestExecute
 	}
 	// 上游超时/取消后仍需保存错误结果，不复用已取消的扫描 context。
 	persistCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := s.scheduledSvc.SaveResult(persistCtx, plan.ID, plan.MaxResults, result); err != nil {
-		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] plan=%d SaveResult error: %v", plan.ID, err)
+		// 不记录原始存储错误，驱动错误可能包含完整 SQL 参数或结果正文。
+		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] plan=%d stage=save failed error_type=%T", plan.ID, err)
+		return nil, errScheduledTestSave
 	}
 
 	// Auto-recover account if test succeeded and auto_recover is enabled.
 	if result.Status == "success" && plan.AutoRecover {
 		s.tryRecoverAccount(persistCtx, plan.AccountID, plan.ID)
 	}
+	return result, nil
 }
 
 // tryRecoverAccount attempts to recover an account from recoverable runtime state.

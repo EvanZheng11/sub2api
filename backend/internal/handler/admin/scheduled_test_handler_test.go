@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -43,6 +44,9 @@ func (r *scheduledHandlerPlans) ListByAccountID(context.Context, int64) ([]*serv
 	return []*service.ScheduledTestPlan{r.plan}, nil
 }
 func (r *scheduledHandlerPlans) Delete(context.Context, int64) error { r.plan = nil; return nil }
+func (r *scheduledHandlerPlans) ClaimManualRun(context.Context, *service.ScheduledTestPlan, time.Time) (func(), bool, error) {
+	return func() {}, true, nil
+}
 
 type scheduledHandlerAccounts struct{ service.AccountRepository }
 
@@ -69,7 +73,7 @@ func TestScheduledHandlerContract(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	plans := &scheduledHandlerPlans{}
 	accountTest := service.NewAccountTestService(&scheduledHandlerAccounts{}, nil, nil, nil, nil, nil, nil, nil, &scheduledHandlerQuestions{}, nil)
-	h := NewScheduledTestHandler(service.NewScheduledTestService(plans, &scheduledHandlerResults{}, accountTest))
+	h := NewScheduledTestHandler(service.NewScheduledTestService(plans, &scheduledHandlerResults{}, accountTest), nil)
 	router := gin.New()
 	router.GET("/plans", h.List)
 	router.POST("/plans", h.Create)

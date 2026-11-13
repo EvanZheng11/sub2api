@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -12,11 +13,48 @@ import (
 // ScheduledTestHandler handles admin scheduled-test-plan management.
 type ScheduledTestHandler struct {
 	scheduledTestSvc *service.ScheduledTestService
+	runner           *service.ScheduledTestRunnerService
 }
 
 // NewScheduledTestHandler creates a new ScheduledTestHandler.
-func NewScheduledTestHandler(scheduledTestSvc *service.ScheduledTestService) *ScheduledTestHandler {
-	return &ScheduledTestHandler{scheduledTestSvc: scheduledTestSvc}
+func NewScheduledTestHandler(scheduledTestSvc *service.ScheduledTestService, runner *service.ScheduledTestRunnerService) *ScheduledTestHandler {
+	return &ScheduledTestHandler{scheduledTestSvc: scheduledTestSvc, runner: runner}
+}
+
+// RunNow 只接受已保存的计划 ID，不接收临时配置覆盖。
+func (h *ScheduledTestHandler) RunNow(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		response.BadRequest(c, "invalid plan id")
+		return
+	}
+	run, err := h.runner.RunNow(c.Request.Context(), id)
+	switch {
+	case err == nil:
+		c.JSON(http.StatusAccepted, run)
+	case errors.Is(err, service.ErrScheduledTestPlanNotFound):
+		response.NotFound(c, err.Error())
+	case errors.Is(err, service.ErrScheduledTestRunConflict):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.Is(err, service.ErrScheduledTestRunBusy):
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+	default:
+		response.InternalError(c, "无法启动测试")
+	}
+}
+
+func (h *ScheduledTestHandler) GetRun(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		response.BadRequest(c, "invalid plan id")
+		return
+	}
+	run, err := h.runner.GetRun(id, c.Param("run_id"))
+	if err != nil {
+		response.NotFound(c, "运行记录不存在或已过期")
+		return
+	}
+	c.JSON(http.StatusOK, run)
 }
 
 type createScheduledTestPlanRequest struct {
