@@ -586,6 +586,20 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    // 普通用户也能进入定时测试：只读查看题目、计划与结果，管理动作（新建/启停/立即执行/删除）仅管理员可用，
+    // 管理入口仍保留在 /admin/scheduled-tests。
+    path: '/scheduled-tests',
+    name: 'ScheduledTests',
+    component: () => import('@/views/admin/ScheduledTestsView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: false,
+      title: 'Scheduled Tests',
+      titleKey: 'admin.scheduledTestCenter.title',
+      descriptionKey: 'admin.scheduledTestCenter.description'
+    }
+  },
+  {
     path: '/admin/plugins',
     name: 'AdminPlugins',
     component: () => import('@/views/admin/PluginsView.vue'),

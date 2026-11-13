@@ -10,6 +10,14 @@
           <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">
             {{ t('admin.scheduledTestCenter.description') }}
           </p>
+          <!-- 普通用户为只读视图：仅提示当前可看什么，不提供任何管理入口 -->
+          <p
+            v-if="!canManage"
+            class="mt-2 inline-flex items-center rounded-lg bg-gray-100 px-2 py-1 text-xs text-gray-600 dark:bg-dark-700 dark:text-dark-200"
+            data-testid="scheduled-tests-readonly-hint"
+          >
+            {{ t('admin.scheduledTestCenter.readOnlyHint') }}
+          </p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <button
@@ -17,11 +25,17 @@
             class="btn btn-secondary"
             :disabled="loadingPlans"
             :title="t('common.refresh')"
+            data-testid="refresh-plans"
             @click="reloadAll"
           >
             <Icon name="refresh" size="md" :class="loadingPlans ? 'animate-spin' : ''" />
           </button>
-          <button type="button" class="btn btn-primary" @click="toggleCreateForm">
+          <button
+            v-if="canManage"
+            type="button"
+            class="btn btn-primary"
+            @click="toggleCreateForm"
+          >
             <Icon name="plus" size="md" class="mr-1" />
             {{
               showCreateForm
@@ -72,8 +86,8 @@
         </p>
       </div>
 
-      <!-- 新建计划表单 -->
-      <div v-if="showCreateForm" class="card space-y-4 p-4">
+      <!-- 新建计划表单：仅管理员可见可用 -->
+      <div v-if="canManage && showCreateForm" class="card space-y-4 p-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="text-sm font-medium text-gray-700 dark:text-gray-300">
             {{ t('admin.scheduledTestCenter.createPlan') }}
@@ -436,7 +450,9 @@
               <span v-if="plan.last_run_at" class="text-gray-400 dark:text-dark-500">
                 {{ formatDateTime(plan.last_run_at) }}
               </span>
+              <!-- 立即执行、启停与删除都是管理动作，普通用户只看到只读的状态文字 -->
               <button
+                v-if="canManage"
                 type="button"
                 class="btn btn-secondary btn-sm"
                 :disabled="isPlanRunning(plan.id)"
@@ -453,7 +469,7 @@
                 <span class="ml-1">{{ planRunLabel(plan.id) }}</span>
               </button>
               <span
-                v-if="runOutcomeByPlanId[plan.id]"
+                v-if="canManage && runOutcomeByPlanId[plan.id]"
                 :class="
                   runOutcomeByPlanId[plan.id].kind === 'success'
                     ? 'text-emerald-600 dark:text-emerald-400'
@@ -465,11 +481,24 @@
                 {{ runOutcomeByPlanId[plan.id].text }}
               </span>
               <Toggle
+                v-if="canManage"
                 :model-value="plan.enabled"
                 :disabled="updatingPlanIds.includes(plan.id)"
                 @update:model-value="(value: boolean) => togglePlanEnabled(plan, value)"
               />
+              <span
+                v-else
+                class="text-gray-600 dark:text-dark-300"
+                :data-testid="`plan-state-${plan.id}`"
+              >
+                {{
+                  plan.enabled
+                    ? t('admin.scheduledTestCenter.planEnabled')
+                    : t('admin.scheduledTestCenter.planPaused')
+                }}
+              </span>
               <button
+                v-if="canManage"
                 type="button"
                 class="rounded p-1 text-gray-400 transition-colors hover:bg-red-50 hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-gray-400 dark:hover:bg-red-900/20"
                 :disabled="isPlanRunning(plan.id)"
@@ -493,6 +522,7 @@
     </div>
 
     <ConfirmDialog
+      v-if="canManage"
       :show="showDeleteConfirm"
       :title="t('admin.scheduledTestCenter.deletePlan')"
       :message="t('admin.scheduledTestCenter.deleteConfirm')"
@@ -525,7 +555,10 @@ import type { ScheduledResultView } from '@/views/admin/scheduledTests/resultCom
 
 import { adminAPI } from '@/api/admin'
 import type { TestQuestion } from '@/api/admin/testQuestions'
+import { testCenterAPI } from '@/api/testCenter'
+import { scheduledTestsAPI as userScheduledTestsAPI } from '@/api/scheduledTests'
 import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
 import { formatDateTime } from '@/utils/format'
 import { buildTestArtifact, downloadTestArtifact, revokeTestArtifact } from '@/utils/testArtifact'
 import { accountTestReasoningEffortOptions } from '@/components/admin/account/accountTestReasoningEffort'
@@ -552,6 +585,33 @@ import type {
 
 const { t } = useI18n()
 const appStore = useAppStore()
+const authStore = useAuthStore()
+
+/**
+ * 是否具备管理能力：只认登录态里的管理员角色，不看路由或 props（那些可被篡改）。
+ * 普通用户在本页只读：可看题目、计划与结果，不能新建/启停/立即执行/删除。
+ */
+const canManage = computed(() => authStore.isAdmin)
+
+/** 题目列表：管理员走 admin 题库，普通用户走 test-center 题库。 */
+async function fetchQuestions(): Promise<TestQuestion[]> {
+  return canManage.value
+    ? await adminAPI.testQuestions.list()
+    : await testCenterAPI.listQuestions()
+}
+
+/** 计划与结果读取：管理员走 admin 接口，普通用户走只读接口，避免普通用户触碰 /admin。 */
+async function fetchPlans(testQuestionId?: number): Promise<ScheduledTestPlan[]> {
+  return canManage.value
+    ? await adminAPI.scheduledTests.listPlans(testQuestionId)
+    : await userScheduledTestsAPI.listPlans(testQuestionId)
+}
+
+async function fetchResults(planId: number, limit: number): Promise<ScheduledTestResult[]> {
+  return canManage.value
+    ? await adminAPI.scheduledTests.listResults(planId, limit)
+    : await userScheduledTestsAPI.listResults(planId, limit)
+}
 
 // 每个计划最多拉取的结果条数：结果页只做近期展示，避免一次性拉全量历史。
 const RESULT_LIMIT = 20
@@ -751,7 +811,7 @@ async function refreshPlanResults(planId: number) {
   const seq = loadSeq
   loadingResultsFor.value = [...new Set([...loadingResultsFor.value, planId])]
   try {
-    const results = await adminAPI.scheduledTests.listResults(planId, RESULT_LIMIT)
+    const results = await fetchResults(planId, RESULT_LIMIT)
     // 切题、刷新或卸载后丢弃旧请求，避免旧结果覆盖当前行。
     if (seq !== loadSeq || !plans.value.some((plan) => plan.id === planId)) return
     resultsByPlanId[planId] = results
@@ -892,6 +952,8 @@ function handleRunJobFailed(session: PlanRunSession, error?: string) {
  * 同一计划同一时间只允许一次执行，点击后按钮立即 disable。
  */
 async function runPlanNow(plan: ScheduledTestPlan) {
+  // 立即执行是管理动作：普通用户即使通过控制台触达也不能发起 admin 请求。
+  if (!canManage.value) return
   if (runSessions.has(plan.id)) return
   const session: PlanRunSession = {
     planId: plan.id,
@@ -1019,7 +1081,7 @@ async function loadQuestions() {
   loadingQuestions.value = true
   questionError.value = ''
   try {
-    questions.value = await adminAPI.testQuestions.list()
+    questions.value = await fetchQuestions()
     console.info('[定时测试] 已加载题目', questions.value.length, '道')
   } catch (error) {
     console.error('[定时测试] 加载题库失败', error)
@@ -1030,7 +1092,9 @@ async function loadQuestions() {
   }
 }
 
+/** 账号/模型只服务于管理员的建计划表单，普通用户不加载，避免调用 admin 账号接口。 */
 async function loadAccounts() {
+  if (!canManage.value) return
   loadingAccounts.value = true
   accountError.value = ''
   try {
@@ -1047,6 +1111,7 @@ async function loadAccounts() {
 
 /** 按需加载账号可用模型；已有缓存不重复请求。 */
 async function loadModelsForAccounts(accountIds: number[]) {
+  if (!canManage.value) return
   const missing = accountIds.filter(
     (id) => !modelsByAccount[id] && !loadingModelsFor.value.includes(id)
   )
@@ -1104,10 +1169,12 @@ function onRowReasoningChange(rowId: number, value: string | number | boolean | 
 }
 
 function addPlanRow() {
+  if (!canManage.value) return
   planRows.value = [...planRows.value, createPlanRow()]
 }
 
 function removePlanRow(rowId: number) {
+  if (!canManage.value) return
   // 至少保留一行，避免表单变成没有任何输入项。
   if (planRows.value.length <= 1) return
   planRows.value = planRows.value.filter((row) => row.id !== rowId)
@@ -1139,6 +1206,7 @@ function selectTab(key: string) {
 }
 
 function toggleCreateForm() {
+  if (!canManage.value) return
   showCreateForm.value = !showCreateForm.value
   if (showCreateForm.value) {
     formError.value = ''
@@ -1163,7 +1231,7 @@ async function reloadAll() {
   loadingPlans.value = true
   planError.value = ''
   try {
-    const loaded = await adminAPI.scheduledTests.listPlans(activeQuestionId.value ?? undefined)
+    const loaded = await fetchPlans(activeQuestionId.value ?? undefined)
     if (seq !== loadSeq) return
     plans.value = loaded
     // 切换题目后清空旧结果，避免不同题目的结果混在一行里。
@@ -1191,7 +1259,7 @@ async function loadResultsForPlans(planList: ScheduledTestPlan[], seq: number) {
     while (queue.length > 0) {
       const plan = queue.shift() as ScheduledTestPlan
       try {
-        const results = await adminAPI.scheduledTests.listResults(plan.id, RESULT_LIMIT)
+        const results = await fetchResults(plan.id, RESULT_LIMIT)
         if (seq !== loadSeq) return
         resultsByPlanId[plan.id] = results
         delete resultErrors[plan.id]
@@ -1214,6 +1282,7 @@ async function refreshRow(row: ScheduledAccountRow) {
 }
 
 async function handleCreate() {
+  if (!canManage.value) return
   formError.value = ''
   createReport.value = null
   clearPlanRowIssues()
@@ -1326,6 +1395,7 @@ async function handleCreate() {
 }
 
 async function togglePlanEnabled(plan: ScheduledTestPlan, enabled: boolean) {
+  if (!canManage.value) return
   if (updatingPlanIds.value.includes(plan.id)) return
   updatingPlanIds.value = [...updatingPlanIds.value, plan.id]
   try {
@@ -1344,6 +1414,7 @@ async function togglePlanEnabled(plan: ScheduledTestPlan, enabled: boolean) {
 }
 
 function confirmDeletePlan(plan: ScheduledTestPlan) {
+  if (!canManage.value) return
   deletingPlan.value = plan
   showDeleteConfirm.value = true
 }
@@ -1354,6 +1425,7 @@ function cancelDeletePlan() {
 }
 
 async function handleDeletePlan() {
+  if (!canManage.value) return
   const plan = deletingPlan.value
   if (!plan) return
   try {
@@ -1394,8 +1466,43 @@ function downloadArtifact(result: ScheduledResultViewModel) {
   revokeTestArtifact(artifact)
 }
 
+/** 收尾全部立即执行会话：清掉计时器并标记取消，之后不再查询执行状态。 */
+function cancelRunSessions() {
+  for (const session of runSessions.values()) {
+    clearRunTimer(session)
+    session.cancelled = true
+  }
+  runSessions.clear()
+  for (const key of Object.keys(runPhaseByPlanId)) delete runPhaseByPlanId[Number(key)]
+  for (const key of Object.keys(runOutcomeByPlanId)) delete runOutcomeByPlanId[Number(key)]
+}
+
+/**
+ * 角色切换（管理员登出后变普通用户，或普通用户提权）时立刻收尾：
+ * 停止全部立即执行轮询、清掉与旧角色绑定的账号/模型与表单状态，再按新角色重新加载数据，
+ * 避免管理员登出后页面仍继续调用 /admin 接口。
+ */
+watch(canManage, (manageable) => {
+  cancelRunSessions()
+  resetCreateForm()
+  updatingPlanIds.value = []
+  if (!manageable) {
+    // 只读视图不需要账号与模型：清空缓存，避免残留管理员数据
+    accounts.value = []
+    accountError.value = ''
+    for (const key of Object.keys(modelsByAccount)) delete modelsByAccount[Number(key)]
+    for (const key of Object.keys(modelErrors)) delete modelErrors[Number(key)]
+    loadingModelsFor.value = []
+  } else {
+    void loadAccounts()
+  }
+  void loadQuestions()
+  void reloadAll()
+})
+
 onMounted(async () => {
-  await Promise.all([loadQuestions(), loadAccounts()])
+  await loadQuestions()
+  if (canManage.value) await loadAccounts()
   await reloadAll()
 })
 
@@ -1403,11 +1510,6 @@ onBeforeUnmount(() => {
   // 递增序号让在途请求失效，组件卸载后不再写入状态。
   loadSeq += 1
   // 立即执行的后台轮询同样收尾：清掉计时器并标记会话，卸载后不再写任何页面状态。
-  for (const session of runSessions.values()) {
-    clearRunTimer(session)
-    session.cancelled = true
-  }
-  runSessions.clear()
-  for (const key of Object.keys(runPhaseByPlanId)) delete runPhaseByPlanId[Number(key)]
+  cancelRunSessions()
 })
 </script>

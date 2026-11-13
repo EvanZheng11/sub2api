@@ -11,6 +11,8 @@ export default {
     questionsLoadFailed: '加载测试题库失败',
     createPlan: '新建定时计划',
     hideCreateForm: '收起配置',
+    readOnlyHint:
+      '只读模式：你可以查看题目、计划与历史结果；新建、删除、立即执行和启停计划仅管理员可以操作。',
     accountsLoadFailed: '加载账号列表失败',
     bindings: '测试配置（每条一个账号 + 一个模型 + 一个思考强度）',
     bindingsHint: '需要多个组合时逐条添加，不做账号与模型的并集',
@@ -71,6 +73,8 @@ export default {
     deleteFailed: '删除计划失败',
     updateSuccess: '计划已更新',
     updateFailed: '更新计划失败',
+    planEnabled: '已启用',
+    planPaused: '已暂停',
     runNow: '立即执行',
     runNowTitle: '立即执行这条计划：{account} · {model} · {effort}',
     runStarting: '提交中...',

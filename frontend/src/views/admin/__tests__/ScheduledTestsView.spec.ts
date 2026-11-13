@@ -67,6 +67,11 @@ vi.mock('@/stores/app', () => ({
   useAppStore: () => ({ showSuccess, showError, showWarning })
 }))
 
+// 本文件覆盖管理员的完整能力：默认以管理员身份挂载页面。
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({ isAdmin: true })
+}))
+
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
   return {

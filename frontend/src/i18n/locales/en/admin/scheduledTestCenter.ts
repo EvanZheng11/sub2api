@@ -11,6 +11,8 @@ export default {
     questionsLoadFailed: 'Failed to load the question bank',
     createPlan: 'New scheduled plan',
     hideCreateForm: 'Hide setup',
+    readOnlyHint:
+      'Read-only: you can view questions, plans and past results. Creating, deleting, running now and pausing/resuming plans is admin-only.',
     accountsLoadFailed: 'Failed to load accounts',
     bindings: 'Test setup (one account + one model + one reasoning effort per row)',
     bindingsHint: 'Add a row for each combination you need; accounts and models are not merged',
@@ -73,6 +75,8 @@ export default {
     deleteFailed: 'Failed to delete the plan',
     updateSuccess: 'Plan updated',
     updateFailed: 'Failed to update the plan',
+    planEnabled: 'Enabled',
+    planPaused: 'Paused',
     runNow: 'Run now',
     runNowTitle: 'Run this plan now: {account} \u00b7 {model} \u00b7 {effort}',
     runStarting: 'Starting...',
