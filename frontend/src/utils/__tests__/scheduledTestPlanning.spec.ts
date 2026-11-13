@@ -140,6 +140,12 @@ describe('adaptScheduledResult', () => {
     expect(view.reasoning_effort).toBe('medium')
   })
 
+  it('默认档位的空字符串也是执行快照，不被计划的新档位覆盖', () => {
+    const plan = makePlan({ reasoning_effort: 'high' })
+    const view = adaptScheduledResult(makeResult({ reasoning_effort: '' }), plan)
+    expect(view.reasoning_effort).toBe('')
+  })
+
   it('保留媒体附件', () => {
     const view = adaptScheduledResult(
       makeResult({ media: [{ type: 'image', url: 'https://example.com/a.png', mime_type: 'image/png' }] })

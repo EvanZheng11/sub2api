@@ -186,7 +186,7 @@ export function adaptScheduledResult(
     started_at: result.started_at ?? '',
     finished_at: result.finished_at ?? '',
     model_id: result.model_id || plan?.model_id || '',
-    reasoning_effort: result.reasoning_effort || plan?.reasoning_effort || '',
+    reasoning_effort: result.reasoning_effort ?? plan?.reasoning_effort ?? '',
     media: result.media ?? undefined
   }
 }
