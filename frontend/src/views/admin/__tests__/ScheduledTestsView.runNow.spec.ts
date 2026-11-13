@@ -460,6 +460,27 @@ describe('定时测试页 - 立即执行：失败与预算', () => {
 })
 
 describe('定时测试页 - 立即执行：清理与切题', () => {
+  it('结果刷新在途时切到仍含同计划的题目，旧响应不能覆盖新列表', async () => {
+    listPlans.mockResolvedValue([makePlan({ id: 1, test_question_id: 5 })])
+    let resolveOld!: (results: ScheduledTestResult[]) => void
+    listResults.mockResolvedValueOnce([])
+      .mockImplementationOnce(() => new Promise<ScheduledTestResult[]>((resolve) => { resolveOld = resolve }))
+      .mockResolvedValue([makeResult({ id: 802 })])
+    getRunState.mockResolvedValue({ run_id: 'run-1', status: 'completed', result: makeResult() })
+    const wrapper = mountView()
+    await settle()
+    await clickRun(wrapper, 1)
+    await advance()
+    await wrapper.findAll('[role="tab"]')[1].trigger('click')
+    await settle()
+    expect(wrapper.find('[data-testid="result-802"]').exists()).toBe(true)
+    resolveOld([makeResult({ id: 801 })])
+    await settle()
+    expect(wrapper.find('[data-testid="result-802"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="result-801"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('卸载后清理轮询，不再查询状态也不再写页面', async () => {
     listPlans.mockResolvedValue([makePlan({ id: 1, account_id: 10 })])
     getRunState.mockResolvedValue({ run_id: 'run-1', status: 'running' })
