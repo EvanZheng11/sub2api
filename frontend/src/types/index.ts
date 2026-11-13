@@ -2567,6 +2567,25 @@ export interface ScheduledTestResult {
   media?: ScheduledTestResultMedia[]
 }
 
+/**
+ * 立即执行单条计划的受理响应（202）。
+ * run_id 用于后续轮询该次执行的状态。
+ */
+export interface StartScheduledTestRunResponse {
+  run_id: string
+  status: 'running'
+}
+
+/** 立即执行的轮询状态：completed 表示结果已保存，failed 表示系统未能执行或保存。 */
+export interface ScheduledTestRunState {
+  run_id: string
+  status: 'running' | 'completed' | 'failed'
+  /** completed 时带回已保存的结果；结果自身的 status 仍可能是 failed（真实测试失败）。 */
+  result?: ScheduledTestResult
+  /** failed 时说明系统失败原因。 */
+  error?: string
+}
+
 export interface CreateScheduledTestPlanRequest {
   account_id: number
   model_id: string

@@ -73,6 +73,28 @@ export default {
     deleteFailed: 'Failed to delete the plan',
     updateSuccess: 'Plan updated',
     updateFailed: 'Failed to update the plan',
+    runNow: 'Run now',
+    runNowTitle: 'Run this plan now: {account} \u00b7 {model} \u00b7 {effort}',
+    runStarting: 'Starting...',
+    runRunning: 'Running...',
+    runSuccess: 'Run finished: {model}',
+    runTestFailed: 'Run finished, but the test failed ({model}): {reason}',
+    runJobFailed: 'The run could not complete: {reason}',
+    runAlreadyRunning: 'This plan is already running; wait for it to finish and try again',
+    runPlanNotFound: 'This plan no longer exists; refresh the page and try again',
+    runBusy: 'Test runners are busy, please retry shortly',
+    runStartFailed: 'Failed to start the run, please retry shortly',
+    runPollNetworkFailed:
+      'Failed to fetch the run status repeatedly; stopped waiting, refresh the results later',
+    runTimeout: 'Waited over 7 minutes for the run result; stopped waiting, refresh the results later',
+    runExpired:
+      'The run status expired (server restart or task removed); results were refreshed, rely on the latest ones',
+    runNoErrorDetail: 'No error detail returned',
+    runOutcomeSuccess: 'Run now: succeeded',
+    runOutcomeTestFailed: 'Run now: test failed',
+    runOutcomeError: 'Run now: failed',
+    runOutcomeExpired: 'Run now: status expired',
+    deleteWhileRunning: 'Running; this plan cannot be deleted yet',
     downloadFile: 'Download extracted file',
     noFileArtifact: 'The response contains no extractable file'
   }

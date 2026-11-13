@@ -436,6 +436,34 @@
               <span v-if="plan.last_run_at" class="text-gray-400 dark:text-dark-500">
                 {{ formatDateTime(plan.last_run_at) }}
               </span>
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                :disabled="isPlanRunning(plan.id)"
+                :title="planRunTitle(plan)"
+                :aria-label="planRunTitle(plan)"
+                :data-testid="`run-plan-now-${plan.id}`"
+                @click="runPlanNow(plan)"
+              >
+                <Icon
+                  :name="isPlanRunning(plan.id) ? 'refresh' : 'play'"
+                  size="sm"
+                  :class="isPlanRunning(plan.id) ? 'animate-spin' : ''"
+                />
+                <span class="ml-1">{{ planRunLabel(plan.id) }}</span>
+              </button>
+              <span
+                v-if="runOutcomeByPlanId[plan.id]"
+                :class="
+                  runOutcomeByPlanId[plan.id].kind === 'success'
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-orange-600 dark:text-orange-400'
+                "
+                :title="runOutcomeByPlanId[plan.id].detail"
+                :data-testid="`run-plan-outcome-${plan.id}`"
+              >
+                {{ runOutcomeByPlanId[plan.id].text }}
+              </span>
               <Toggle
                 :model-value="plan.enabled"
                 :disabled="updatingPlanIds.includes(plan.id)"
@@ -443,8 +471,14 @@
               />
               <button
                 type="button"
-                class="rounded p-1 text-gray-400 transition-colors hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20"
-                :title="t('admin.scheduledTestCenter.deletePlan')"
+                class="rounded p-1 text-gray-400 transition-colors hover:bg-red-50 hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-gray-400 dark:hover:bg-red-900/20"
+                :disabled="isPlanRunning(plan.id)"
+                :title="
+                  isPlanRunning(plan.id)
+                    ? t('admin.scheduledTestCenter.deleteWhileRunning')
+                    : t('admin.scheduledTestCenter.deletePlan')
+                "
+                :data-testid="`delete-plan-${plan.id}`"
                 @click="confirmDeletePlan(plan)"
               >
                 <Icon name="trash" size="sm" />
@@ -512,7 +546,8 @@ import type {
 import type {
   AccountListItem,
   ScheduledTestPlan,
-  ScheduledTestResult
+  ScheduledTestResult,
+  ScheduledTestRunState
 } from '@/types'
 
 const { t } = useI18n()
@@ -526,6 +561,10 @@ const CREATE_CONCURRENCY = 3
 // 账号下拉只用于选择，使用 lite 列表并限制单页条数。
 const ACCOUNT_PAGE_SIZE = 500
 const DEFAULT_MAX_RESULTS = 100
+// 立即执行：受理后每 2 秒查询一次状态，总时长与连续网络失败次数都有上限，避免按钮永久 loading。
+const RUN_POLL_INTERVAL_MS = 2000
+const RUN_POLL_TIMEOUT_MS = 7 * 60 * 1000
+const RUN_POLL_MAX_NETWORK_FAILURES = 3
 
 // ---------- 题目 Tab ----------
 const questions = ref<TestQuestion[]>([])
@@ -640,6 +679,264 @@ const detailResult = ref<ScheduledResultView | null>(null)
 const showDeleteConfirm = ref(false)
 const deletingPlan = ref<ScheduledTestPlan | null>(null)
 const updatingPlanIds = ref<number[]>([])
+
+// ---------- 立即执行 ----------
+/** 单条计划的一次立即执行会话：独立计时、独立轮询，互不串行。 */
+interface PlanRunSession {
+  planId: number
+  runId: string | null
+  startedAt: number
+  networkFailures: number
+  timer: ReturnType<typeof setTimeout> | null
+  /** 卸载时置位，之后不再写入任何页面状态 */
+  cancelled: boolean
+}
+
+interface PlanRunOutcome {
+  kind: 'success' | 'test_failed' | 'error' | 'expired'
+  text: string
+  detail: string
+}
+
+const runSessions = new Map<number, PlanRunSession>()
+/** starting：已点击、等待 POST 受理；running：已受理、正在轮询结果 */
+const runPhaseByPlanId = reactive<Record<number, 'starting' | 'running'>>({})
+const runOutcomeByPlanId = reactive<Record<number, PlanRunOutcome>>({})
+
+function isPlanRunning(planId: number): boolean {
+  return runPhaseByPlanId[planId] !== undefined
+}
+
+function planRunLabel(planId: number): string {
+  const phase = runPhaseByPlanId[planId]
+  if (phase === 'starting') return t('admin.scheduledTestCenter.runStarting')
+  if (phase === 'running') return t('admin.scheduledTestCenter.runRunning')
+  return t('admin.scheduledTestCenter.runNow')
+}
+
+/** 按钮的可辨识说明：账号 · 模型 · 思考强度，便于分辨同一账号下的多条计划。 */
+function planRunTitle(plan: ScheduledTestPlan): string {
+  return t('admin.scheduledTestCenter.runNowTitle', {
+    account: plan.account_name || `#${plan.account_id}`,
+    model: plan.model_id,
+    effort: plan.reasoning_effort || t('admin.accounts.reasoningEffortDefault')
+  })
+}
+
+/** 错误状态码：apiClient 在 reject 时给出 status 字段，网络错误则没有。 */
+function errorStatus(error: unknown): number | undefined {
+  const status = Number((error as { status?: unknown })?.status)
+  return Number.isFinite(status) && status > 0 ? status : undefined
+}
+
+function clearRunTimer(session: PlanRunSession) {
+  if (session.timer !== null) {
+    clearTimeout(session.timer)
+    session.timer = null
+  }
+}
+
+/** 结束一次立即执行会话：清计时器、恢复按钮，可按需给出本计划的结果状态。 */
+function endRunSession(session: PlanRunSession, outcome?: PlanRunOutcome) {
+  clearRunTimer(session)
+  session.cancelled = true
+  runSessions.delete(session.planId)
+  delete runPhaseByPlanId[session.planId]
+  if (outcome) runOutcomeByPlanId[session.planId] = outcome
+}
+
+/** 只刷新这条计划所属账号的结果行：不重载整页，也不清用户当前模型过滤。 */
+async function refreshPlanResults(planId: number) {
+  if (!plans.value.some((plan) => plan.id === planId)) return
+  loadingResultsFor.value = [...new Set([...loadingResultsFor.value, planId])]
+  try {
+    const results = await adminAPI.scheduledTests.listResults(planId, RESULT_LIMIT)
+    // 期间切题或计划已不在当前列表时丢弃，避免旧题目的结果覆盖当前行。
+    if (!plans.value.some((plan) => plan.id === planId)) return
+    resultsByPlanId[planId] = results
+    delete resultErrors[planId]
+  } catch (error: any) {
+    if (!plans.value.some((plan) => plan.id === planId)) return
+    console.error('[定时测试] 立即执行后刷新结果失败', planId)
+    resultErrors[planId] = error?.message || t('admin.scheduledTestCenter.resultsLoadFailed')
+  } finally {
+    loadingResultsFor.value = loadingResultsFor.value.filter((id) => id !== planId)
+  }
+}
+
+function scheduleRunPoll(session: PlanRunSession) {
+  session.timer = setTimeout(() => {
+    void pollRunState(session)
+  }, RUN_POLL_INTERVAL_MS)
+}
+
+/** 轮询一次执行状态；未终态继续按间隔轮询，超时/过期/连续网络失败都会收尾。 */
+async function pollRunState(session: PlanRunSession) {
+  session.timer = null
+  if (session.cancelled) return
+  if (!session.runId) {
+    endRunSession(session, {
+      kind: 'error',
+      text: t('admin.scheduledTestCenter.runOutcomeError'),
+      detail: t('admin.scheduledTestCenter.runStartFailed')
+    })
+    appStore.showError(t('admin.scheduledTestCenter.runStartFailed'))
+    return
+  }
+  if (Date.now() - session.startedAt >= RUN_POLL_TIMEOUT_MS) {
+    endRunSession(session, {
+      kind: 'error',
+      text: t('admin.scheduledTestCenter.runOutcomeError'),
+      detail: t('admin.scheduledTestCenter.runTimeout')
+    })
+    appStore.showWarning(t('admin.scheduledTestCenter.runTimeout'))
+    void refreshPlanResults(session.planId)
+    return
+  }
+
+  try {
+    const state = await adminAPI.scheduledTests.getRunState(session.planId, session.runId)
+    if (session.cancelled) return
+    session.networkFailures = 0
+    if (state?.status === 'completed') {
+      await handleRunCompleted(session, state)
+      return
+    }
+    if (state?.status === 'failed') {
+      handleRunJobFailed(session, state?.error)
+      return
+    }
+    scheduleRunPoll(session)
+  } catch (error: any) {
+    if (session.cancelled) return
+    const status = errorStatus(error)
+    if (status === 404) {
+      // 服务重启或任务过期：明确提示并刷新一次结果，不无限轮询。
+      endRunSession(session, {
+        kind: 'expired',
+        text: t('admin.scheduledTestCenter.runOutcomeExpired'),
+        detail: t('admin.scheduledTestCenter.runExpired')
+      })
+      appStore.showError(t('admin.scheduledTestCenter.runExpired'))
+      void refreshPlanResults(session.planId)
+      return
+    }
+    session.networkFailures += 1
+    console.warn(
+      '[定时测试] 立即执行状态查询失败',
+      session.planId,
+      status ?? 'network',
+      `${session.networkFailures}/${RUN_POLL_MAX_NETWORK_FAILURES}`
+    )
+    if (session.networkFailures >= RUN_POLL_MAX_NETWORK_FAILURES) {
+      endRunSession(session, {
+        kind: 'error',
+        text: t('admin.scheduledTestCenter.runOutcomeError'),
+        detail: t('admin.scheduledTestCenter.runPollNetworkFailed')
+      })
+      appStore.showError(t('admin.scheduledTestCenter.runPollNetworkFailed'))
+      void refreshPlanResults(session.planId)
+      return
+    }
+    scheduleRunPoll(session)
+  }
+}
+
+/** completed：结果已保存；结果自身 status 为 failed 表示真实测试失败，仍需明确报错。 */
+async function handleRunCompleted(session: PlanRunSession, state: ScheduledTestRunState) {
+  const plan = plans.value.find((item) => item.id === session.planId)
+  const label = plan ? `${plan.model_id}${plan.reasoning_effort ? ` · ${plan.reasoning_effort}` : ''}` : `#${session.planId}`
+  const result = state.result
+  const testFailed = result?.status === 'failed'
+  const reason = result?.error_message || t('admin.scheduledTestCenter.runNoErrorDetail')
+
+  // 先结束 loading 再刷新结果，用户不必等结果请求返回就能重试。
+  endRunSession(
+    session,
+    testFailed
+      ? {
+          kind: 'test_failed',
+          text: t('admin.scheduledTestCenter.runOutcomeTestFailed'),
+          detail: reason
+        }
+      : { kind: 'success', text: t('admin.scheduledTestCenter.runOutcomeSuccess'), detail: label }
+  )
+
+  if (testFailed) {
+    appStore.showError(t('admin.scheduledTestCenter.runTestFailed', { model: label, reason }))
+  } else {
+    appStore.showSuccess(t('admin.scheduledTestCenter.runSuccess', { model: label }))
+  }
+  await refreshPlanResults(session.planId)
+}
+
+/** job failed：系统未能执行或保存结果，与「测试本身失败」区分提示。 */
+function handleRunJobFailed(session: PlanRunSession, error?: string) {
+  const reason = error || t('admin.scheduledTestCenter.runNoErrorDetail')
+  // 只记录计划与状态，不打印可能含敏感信息的后端错误原文。
+  console.error('[定时测试] 立即执行任务失败', session.planId, session.runId ?? '')
+  endRunSession(session, {
+    kind: 'error',
+    text: t('admin.scheduledTestCenter.runOutcomeError'),
+    detail: reason
+  })
+  appStore.showError(t('admin.scheduledTestCenter.runJobFailed', { reason }))
+  void refreshPlanResults(session.planId)
+}
+
+/**
+ * 立即执行单条计划：只请求这条计划，不影响其启用状态与运行频率。
+ * 同一计划同一时间只允许一次执行，点击后按钮立即 disable。
+ */
+async function runPlanNow(plan: ScheduledTestPlan) {
+  if (runSessions.has(plan.id)) return
+  const session: PlanRunSession = {
+    planId: plan.id,
+    runId: null,
+    startedAt: Date.now(),
+    networkFailures: 0,
+    timer: null,
+    cancelled: false
+  }
+  runSessions.set(plan.id, session)
+  runPhaseByPlanId[plan.id] = 'starting'
+  delete runOutcomeByPlanId[plan.id]
+
+  try {
+    const accepted = await adminAPI.scheduledTests.runPlan(plan.id)
+    if (session.cancelled) return
+    session.runId = accepted?.run_id ?? ''
+    runPhaseByPlanId[plan.id] = 'running'
+    scheduleRunPoll(session)
+  } catch (error: any) {
+    if (session.cancelled) return
+    const status = errorStatus(error)
+    // 不打印请求体与凭据，只记录计划与错误码。
+    console.error('[定时测试] 立即执行受理失败', plan.id, status ?? 'network')
+    let message: string
+    if (status === 409) {
+      message = t('admin.scheduledTestCenter.runAlreadyRunning')
+    } else if (status === 404) {
+      message = t('admin.scheduledTestCenter.runPlanNotFound')
+    } else if (status === 503) {
+      message = t('admin.scheduledTestCenter.runBusy')
+    } else {
+      message = error?.message || t('admin.scheduledTestCenter.runStartFailed')
+    }
+    endRunSession(session, {
+      kind: 'error',
+      text: t('admin.scheduledTestCenter.runOutcomeError'),
+      detail: message
+    })
+    // 409/503 是「没有开始」，不能报成功；统一用错误提示并恢复按钮。
+    if (status === 409 || status === 503) {
+      appStore.showWarning(message)
+    } else {
+      appStore.showError(message)
+    }
+  }
+}
+
 
 // 请求序号：切换题目/刷新/卸载时递增，旧请求返回后直接丢弃，避免覆盖新数据。
 let loadSeq = 0
@@ -1102,5 +1399,12 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   // 递增序号让在途请求失效，组件卸载后不再写入状态。
   loadSeq += 1
+  // 立即执行的后台轮询同样收尾：清掉计时器并标记会话，卸载后不再写任何页面状态。
+  for (const session of runSessions.values()) {
+    clearRunTimer(session)
+    session.cancelled = true
+  }
+  runSessions.clear()
+  for (const key of Object.keys(runPhaseByPlanId)) delete runPhaseByPlanId[Number(key)]
 })
 </script>

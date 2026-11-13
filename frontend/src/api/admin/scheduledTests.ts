@@ -7,6 +7,8 @@ import { apiClient } from '../client'
 import type {
   ScheduledTestPlan,
   ScheduledTestResult,
+  ScheduledTestRunState,
+  StartScheduledTestRunResponse,
   CreateScheduledTestPlanRequest,
   UpdateScheduledTestPlanRequest
 } from '@/types'
@@ -93,13 +95,40 @@ export async function listResults(planId: number, limit?: number): Promise<Sched
   return data ?? []
 }
 
+/**
+ * 立即执行单条定时计划（不影响其启用状态与运行频率）
+ * @param planId - Plan ID
+ * @returns 受理结果（202：run_id + running）；404 计划不存在，409 该计划已在运行，503 并发饱和
+ */
+export async function runPlan(planId: number): Promise<StartScheduledTestRunResponse> {
+  const { data } = await apiClient.post<StartScheduledTestRunResponse>(
+    `/admin/scheduled-test-plans/${planId}/run`
+  )
+  return data
+}
+
+/**
+ * 查询某次立即执行的状态
+ * @param planId - Plan ID
+ * @param runId - runPlan 返回的 run_id
+ * @returns 该次执行的状态；404 可能是服务重启或任务已过期
+ */
+export async function getRunState(planId: number, runId: string): Promise<ScheduledTestRunState> {
+  const { data } = await apiClient.get<ScheduledTestRunState>(
+    `/admin/scheduled-test-plans/${planId}/runs/${encodeURIComponent(runId)}`
+  )
+  return data
+}
+
 export const scheduledTestsAPI = {
   listByAccount,
   listPlans,
   create,
   update,
   delete: deletePlan,
-  listResults
+  listResults,
+  runPlan,
+  getRunState
 }
 
 export default scheduledTestsAPI
