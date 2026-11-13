@@ -277,26 +277,68 @@ describe('定时测试页 - 行聚合与模型过滤', () => {
 })
 
 describe('定时测试页 - 建计划请求', () => {
-  async function openFormWithSelection(wrapper: ReturnType<typeof mountView>) {
-    const createButton = findButtonByText(wrapper, 'admin.scheduledTestCenter.createPlan')
-    await createButton!.trigger('click')
-    await settle()
+  type Wrapper = ReturnType<typeof mountView>
 
-    await wrapper.find('[data-testid="account-checkbox-10"]').setValue(true)
-    await wrapper.find('[data-testid="account-checkbox-20"]').setValue(true)
-    await settle()
-
-    await wrapper.find('[data-testid="model-checkbox-gpt-5.4"]').setValue(true)
+  async function openForm(wrapper: Wrapper) {
+    await findButtonByText(wrapper, 'admin.scheduledTestCenter.createPlan')!.trigger('click')
     await settle()
   }
 
-  it('按账号 × 模型多次创建计划，并带上题目与思考强度', async () => {
-    const wrapper = await mountWithQuestion()
-    await openFormWithSelection(wrapper)
+  // 表单里的 Select 被 stub，直接按行 id 取组件并驱动 v-model。
+  function rowSelect(wrapper: Wrapper, kind: 'account' | 'model' | 'reasoning', index: number) {
+    const select = wrapper
+      .findAllComponents({ name: 'Select' })
+      .find((item) => item.props('id') === `plan-row-${kind}-${index}`)
+    if (!select) throw new Error(`未找到第 ${index} 行的 ${kind} 下拉`)
+    return select
+  }
 
-    const submit = findButtonByText(wrapper, 'admin.scheduledTestCenter.submit')
-    await submit!.trigger('click')
+  async function setRowAccount(wrapper: Wrapper, index: number, accountId: number | null) {
+    await rowSelect(wrapper, 'account', index).vm.$emit('update:modelValue', accountId)
     await settle()
+  }
+
+  async function setRowModel(wrapper: Wrapper, index: number, modelId: string) {
+    await rowSelect(wrapper, 'model', index).vm.$emit('update:modelValue', modelId)
+    await settle()
+  }
+
+  async function setRowReasoning(wrapper: Wrapper, index: number, effort: string) {
+    await rowSelect(wrapper, 'reasoning', index).vm.$emit('update:modelValue', effort)
+    await settle()
+  }
+
+  async function addRow(wrapper: Wrapper) {
+    await wrapper.find('[data-testid="add-plan-row"]').trigger('click')
+    await settle()
+  }
+
+  async function fillRow(
+    wrapper: Wrapper,
+    index: number,
+    accountId: number,
+    modelId: string,
+    effort = ''
+  ) {
+    await setRowAccount(wrapper, index, accountId)
+    await setRowModel(wrapper, index, modelId)
+    if (effort) await setRowReasoning(wrapper, index, effort)
+  }
+
+  async function submit(wrapper: Wrapper) {
+    await findButtonByText(wrapper, 'admin.scheduledTestCenter.submit')!.trigger('click')
+    await settle()
+  }
+
+  it('两行各自绑定账号、模型与强度时只创建两条计划，不做并集或笛卡尔积', async () => {
+    const wrapper = await mountWithQuestion()
+    await openForm(wrapper)
+
+    await fillRow(wrapper, 0, 10, 'gpt-5.4', 'high')
+    await addRow(wrapper)
+    await fillRow(wrapper, 1, 20, 'gpt-5.4-mini', 'low')
+
+    await submit(wrapper)
 
     expect(createPlan).toHaveBeenCalledTimes(2)
     const payloads = createPlan.mock.calls.map((call) => call[0])
@@ -304,48 +346,167 @@ describe('定时测试页 - 建计划请求', () => {
       expect.objectContaining({
         account_id: 10,
         model_id: 'gpt-5.4',
+        reasoning_effort: 'high',
         cron_expression: '*/30 * * * *',
         test_question_id: 5,
         enabled: true
       }),
       expect.objectContaining({
         account_id: 20,
-        model_id: 'gpt-5.4',
+        model_id: 'gpt-5.4-mini',
+        reasoning_effort: 'low',
         cron_expression: '*/30 * * * *',
         test_question_id: 5,
         enabled: true
       })
     ])
-    // 默认「默认」档位不发送 reasoning_effort
-    expect(payloads.every((payload) => !('reasoning_effort' in payload))).toBe(true)
     expect(showSuccess).toHaveBeenCalled()
   })
 
-  it('选择思考强度后按档位透传 reasoning_effort', async () => {
+  it('每行强度独立，默认档位不发送 reasoning_effort', async () => {
     const wrapper = await mountWithQuestion()
-    await openFormWithSelection(wrapper)
+    await openForm(wrapper)
 
-    // Select 组件在本用例中被 stub，这里直接驱动页面状态所绑定的 v-model。
-    const select = wrapper.findComponent({ name: 'Select' })
-    await select.vm.$emit('update:modelValue', 'high')
-    await settle()
+    await fillRow(wrapper, 0, 10, 'gpt-5.4', 'medium')
+    await addRow(wrapper)
+    await fillRow(wrapper, 1, 20, 'gpt-5.4')
 
-    await findButtonByText(wrapper, 'admin.scheduledTestCenter.submit')!.trigger('click')
-    await settle()
+    await submit(wrapper)
 
     expect(createPlan).toHaveBeenCalledTimes(2)
-    expect(createPlan.mock.calls[0][0]).toEqual(
-      expect.objectContaining({ reasoning_effort: 'high' })
+    const [first, second] = createPlan.mock.calls.map((call) => call[0])
+    expect(first.reasoning_effort).toBe('medium')
+    expect('reasoning_effort' in second).toBe(false)
+  })
+
+  it('换账号立刻清空该行模型，且不影响其它行', async () => {
+    const wrapper = await mountWithQuestion()
+    await openForm(wrapper)
+
+    await fillRow(wrapper, 0, 10, 'gpt-5.4', 'high')
+    await addRow(wrapper)
+    await fillRow(wrapper, 1, 20, 'gpt-5.4-mini', 'low')
+
+    await setRowAccount(wrapper, 0, 20)
+
+    expect(rowSelect(wrapper, 'model', 0).props('modelValue')).toBe('')
+    // 强度只属于本行，换账号不清空；另一行完全不受影响
+    expect(rowSelect(wrapper, 'reasoning', 0).props('modelValue')).toBe('high')
+    expect(rowSelect(wrapper, 'account', 1).props('modelValue')).toBe(20)
+    expect(rowSelect(wrapper, 'model', 1).props('modelValue')).toBe('gpt-5.4-mini')
+  })
+
+  it('候选模型按账号隔离，异步返回后不会串到其它行', async () => {
+    getAvailableModels.mockImplementation((accountId: number) =>
+      accountId === 10
+        ? Promise.resolve([
+            { id: 'model-a', display_name: 'Model A', type: 'model', created_at: '' }
+          ])
+        : Promise.resolve([
+            { id: 'model-b', display_name: 'Model B', type: 'model', created_at: '' }
+          ])
+    )
+
+    const wrapper = await mountWithQuestion()
+    await openForm(wrapper)
+
+    await setRowAccount(wrapper, 0, 10)
+    await addRow(wrapper)
+    await setRowAccount(wrapper, 1, 20)
+    await settle()
+
+    const firstOptions = rowSelect(wrapper, 'model', 0).props('options') as Array<{ value: string }>
+    const secondOptions = rowSelect(wrapper, 'model', 1).props('options') as Array<{ value: string }>
+    expect(firstOptions.map((option) => option.value)).toEqual(['model-a'])
+    expect(secondOptions.map((option) => option.value)).toEqual(['model-b'])
+  })
+
+  it('可以增删配置行，但至少保留一行', async () => {
+    const wrapper = await mountWithQuestion()
+    await openForm(wrapper)
+
+    expect(wrapper.findAll('[data-testid^="plan-row-"]').filter((row) => row.classes().includes('rounded-xl'))).toHaveLength(1)
+    await addRow(wrapper)
+    expect(wrapper.find('[data-testid="plan-row-1"]').exists()).toBe(true)
+
+    await wrapper.find('[data-testid="remove-plan-row-0"]').trigger('click')
+    await settle()
+    expect(wrapper.find('[data-testid="plan-row-1"]').exists()).toBe(false)
+
+    const removeButton = wrapper.find('[data-testid="remove-plan-row-0"]')
+    expect(removeButton.attributes('disabled')).toBeDefined()
+  })
+
+  it('空行、缺模型、重复三元组都按行拒绝提交', async () => {
+    const wrapper = await mountWithQuestion()
+    await openForm(wrapper)
+
+    await submit(wrapper)
+    expect(createPlan).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="plan-row-issue-0"]').text()).toBe(
+      'admin.scheduledTestCenter.issueAccountRequired'
+    )
+    expect(wrapper.text()).toContain('admin.scheduledTestCenter.rowIssuesSummary')
+
+    // 选账号但没选模型
+    await setRowAccount(wrapper, 0, 10)
+    await submit(wrapper)
+    expect(createPlan).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="plan-row-issue-0"]').text()).toBe(
+      'admin.scheduledTestCenter.issueModelRequired'
+    )
+
+    // 完整三元组重复：第 2 行指向第 1 行
+    await setRowModel(wrapper, 0, 'gpt-5.4')
+    await setRowReasoning(wrapper, 0, 'high')
+    await addRow(wrapper)
+    await fillRow(wrapper, 1, 10, 'gpt-5.4', 'high')
+    await submit(wrapper)
+    expect(createPlan).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="plan-row-issue-1"]').text()).toContain(
+      'admin.scheduledTestCenter.issueDuplicate'
     )
   })
 
-  it('思考强度沿用账号测试的全档位能力函数，并说明组合由上游决定', async () => {
-    const wrapper = await mountWithQuestion()
-    await findButtonByText(wrapper, 'admin.scheduledTestCenter.createPlan')!.trigger('click')
-    await settle()
+  it('部分失败时如实提示，只保留失败行，重试不会重建成功的那条', async () => {
+    createPlan.mockImplementation((payload: { account_id: number }) =>
+      payload.account_id === 20 ? Promise.reject(new Error('账号不可用')) : Promise.resolve({})
+    )
 
-    const select = wrapper.findComponent({ name: 'Select' })
-    const options = select.props('options') as Array<{ value: string; label: string }>
+    const wrapper = await mountWithQuestion()
+    await openForm(wrapper)
+
+    await fillRow(wrapper, 0, 10, 'gpt-5.4', 'high')
+    await addRow(wrapper)
+    await fillRow(wrapper, 1, 20, 'gpt-5.4-mini', 'low')
+
+    await submit(wrapper)
+
+    expect(createPlan).toHaveBeenCalledTimes(2)
+    expect(showSuccess).not.toHaveBeenCalled()
+    expect(showWarning).toHaveBeenCalled()
+    expect(showError).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('admin.scheduledTestCenter.createReport')
+    expect(wrapper.text()).toContain('账号不可用')
+    // 成功的第 1 行已移出表单，只剩失败行且保留原配置
+    expect(wrapper.find('[data-testid="plan-row-1"]').exists()).toBe(false)
+    expect(rowSelect(wrapper, 'account', 0).props('modelValue')).toBe(20)
+    expect(rowSelect(wrapper, 'model', 0).props('modelValue')).toBe('gpt-5.4-mini')
+    expect(rowSelect(wrapper, 'reasoning', 0).props('modelValue')).toBe('low')
+
+    await submit(wrapper)
+
+    expect(createPlan).toHaveBeenCalledTimes(3)
+    expect(createPlan.mock.calls[2][0]).toEqual(
+      expect.objectContaining({ account_id: 20, model_id: 'gpt-5.4-mini', reasoning_effort: 'low' })
+    )
+  })
+
+  it('思考强度沿用账号测试的全档位能力函数，并说明按行生效', async () => {
+    const wrapper = await mountWithQuestion()
+    await openForm(wrapper)
+
+    const options = rowSelect(wrapper, 'reasoning', 0).props('options') as Array<{ value: string }>
     // 「默认」空值在前，其后是账号测试同一能力函数的全部标准档位
     expect(options.map((option) => option.value)).toEqual([
       '',
@@ -363,39 +524,10 @@ describe('定时测试页 - 建计划请求', () => {
     )
   })
 
-  it('部分失败时如实提示，不整批报成功', async () => {
-    createPlan.mockImplementation((payload: { account_id: number }) =>
-      payload.account_id === 20 ? Promise.reject(new Error('账号不可用')) : Promise.resolve({})
-    )
-
-    const wrapper = await mountWithQuestion()
-    await openFormWithSelection(wrapper)
-
-    await findButtonByText(wrapper, 'admin.scheduledTestCenter.submit')!.trigger('click')
-    await settle()
-
-    expect(showSuccess).not.toHaveBeenCalled()
-    expect(showWarning).toHaveBeenCalled()
-    expect(showError).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('admin.scheduledTestCenter.createReport')
-    expect(wrapper.text()).toContain('账号不可用')
-  })
-
-  it('缺少账号时不提交并给出校验提示', async () => {
-    const wrapper = await mountWithQuestion()
-
-    await findButtonByText(wrapper, 'admin.scheduledTestCenter.createPlan')!.trigger('click')
-    await settle()
-    await findButtonByText(wrapper, 'admin.scheduledTestCenter.submit')!.trigger('click')
-    await settle()
-
-    expect(createPlan).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('admin.scheduledTestCenter.accountsRequired')
-  })
-
   it('自定义 cron 非法时拒绝提交', async () => {
     const wrapper = await mountWithQuestion()
-    await openFormWithSelection(wrapper)
+    await openForm(wrapper)
+    await fillRow(wrapper, 0, 10, 'gpt-5.4', 'high')
 
     const customRadio = wrapper
       .findAll('input[name="scheduled-test-cron-preset"]')
@@ -407,35 +539,10 @@ describe('定时测试页 - 建计划请求', () => {
     await cronInput.setValue('99 * * *')
     await settle()
 
-    await findButtonByText(wrapper, 'admin.scheduledTestCenter.submit')!.trigger('click')
-    await settle()
+    await submit(wrapper)
 
     expect(createPlan).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('admin.scheduledTestCenter.frequency.invalid')
-  })
-
-  it('账号缺少该模型时跳过并说明原因', async () => {
-    getAvailableModels.mockImplementation((accountId: number) =>
-      accountId === 10
-        ? Promise.resolve([
-            { id: 'gpt-5.4', display_name: 'GPT-5.4', type: 'model', created_at: '' },
-            { id: 'only-on-a', display_name: 'Only A', type: 'model', created_at: '' }
-          ])
-        : Promise.resolve([{ id: 'gpt-5.4', display_name: 'GPT-5.4', type: 'model', created_at: '' }])
-    )
-
-    const wrapper = await mountWithQuestion()
-    await openFormWithSelection(wrapper)
-
-    await wrapper.find('[data-testid="model-checkbox-only-on-a"]').setValue(true)
-    await settle()
-
-    await findButtonByText(wrapper, 'admin.scheduledTestCenter.submit')!.trigger('click')
-    await settle()
-
-    // 只创建账号甲上的 only-on-a，账号乙被跳过
-    expect(createPlan).toHaveBeenCalledTimes(3)
-    expect(wrapper.text()).toContain('admin.scheduledTestCenter.skipModelUnavailable')
   })
 })
 

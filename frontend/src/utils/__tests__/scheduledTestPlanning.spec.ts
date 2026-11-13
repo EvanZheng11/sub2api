@@ -4,11 +4,13 @@ import type { ScheduledTestPlan, ScheduledTestResult } from '@/types'
 import {
   adaptScheduledResult,
   buildAccountRows,
-  buildPlanCombinations,
   filterEntriesByModels,
   isImageCapableModel,
-  isValidCronExpression
+  isValidCronExpression,
+  snapshotPlanRows,
+  validatePlanRows
 } from '../scheduledTestPlanning'
+import type { PlanRowDraft } from '../scheduledTestPlanning'
 
 function makePlan(overrides: Partial<ScheduledTestPlan> = {}): ScheduledTestPlan {
   return {
@@ -78,49 +80,123 @@ describe('isImageCapableModel', () => {
   })
 })
 
-describe('buildPlanCombinations', () => {
+describe('validatePlanRows', () => {
   const accounts = [
     { id: 1, name: '账号甲', platform: 'openai' },
     { id: 2, name: '账号乙', platform: 'openai' }
   ]
+  const modelsByAccount = {
+    1: ['gpt-5.4', 'gpt-5.4-mini'],
+    2: ['gpt-5.4']
+  }
 
-  it('生成账号 × 模型笛卡尔积', () => {
-    const { combinations, skipped } = buildPlanCombinations(accounts, ['gpt-5.4', 'gpt-5.4-mini'], {
-      1: ['gpt-5.4', 'gpt-5.4-mini'],
-      2: ['gpt-5.4', 'gpt-5.4-mini']
-    })
-    expect(combinations).toHaveLength(4)
-    expect(skipped).toHaveLength(0)
-    expect(combinations.map((item) => `${item.accountId}:${item.modelId}`)).toEqual([
-      '1:gpt-5.4',
-      '1:gpt-5.4-mini',
-      '2:gpt-5.4',
-      '2:gpt-5.4-mini'
-    ])
-  })
+  function draft(overrides: Partial<PlanRowDraft> = {}): PlanRowDraft {
+    return { accountId: 1, modelId: 'gpt-5.4', reasoningEffort: '', ...overrides }
+  }
 
-  it('账号独有模型不静默配置给其它账号，而是记录跳过原因', () => {
-    const { combinations, skipped } = buildPlanCombinations(accounts, ['only-on-a'], {
-      1: ['only-on-a'],
-      2: []
-    })
-    expect(combinations).toEqual([
-      { accountId: 1, accountName: '账号甲', modelId: 'only-on-a' }
-    ])
-    expect(skipped).toEqual([
-      { accountId: 2, accountName: '账号乙', modelId: 'only-on-a', reason: 'model_unavailable' }
-    ])
-  })
-
-  it('图片题跳过不具备图片能力的模型', () => {
-    const { combinations, skipped } = buildPlanCombinations(
+  it('每行只产出自己绑定的一个账号与一个模型，不做并集或笛卡尔积', () => {
+    const { requests, issues } = validatePlanRows(
+      [draft({ accountId: 1, modelId: 'gpt-5.4', reasoningEffort: 'high' }), draft({ accountId: 2, modelId: 'gpt-5.4', reasoningEffort: 'low' })],
       accounts,
-      ['gpt-5.4', 'gpt-image-1'],
-      { 1: ['gpt-5.4', 'gpt-image-1'], 2: ['gpt-5.4', 'gpt-image-1'] },
+      modelsByAccount
+    )
+    expect(issues).toEqual([])
+    expect(requests).toEqual([
+      {
+        rowNumber: 1,
+        accountId: 1,
+        accountName: '账号甲',
+        modelId: 'gpt-5.4',
+        reasoningEffort: 'high'
+      },
+      {
+        rowNumber: 2,
+        accountId: 2,
+        accountName: '账号乙',
+        modelId: 'gpt-5.4',
+        reasoningEffort: 'low'
+      }
+    ])
+  })
+
+  it('同账号多行可用不同模型与不同强度', () => {
+    const { requests, issues } = validatePlanRows(
+      [
+        draft({ accountId: 1, modelId: 'gpt-5.4', reasoningEffort: 'high' }),
+        draft({ accountId: 1, modelId: 'gpt-5.4-mini', reasoningEffort: 'low' })
+      ],
+      accounts,
+      modelsByAccount
+    )
+    expect(issues).toEqual([])
+    expect(requests.map((request) => `${request.accountId}:${request.modelId}:${request.reasoningEffort}`)).toEqual([
+      '1:gpt-5.4:high',
+      '1:gpt-5.4-mini:low'
+    ])
+  })
+
+  it('账号为空、模型为空、模型不属于该账号都按行拒绝', () => {
+    const { requests, issues } = validatePlanRows(
+      [
+        draft({ accountId: null }),
+        draft({ modelId: '  ' }),
+        draft({ accountId: 2, modelId: 'gpt-5.4-mini' }),
+        draft({ accountId: 1, modelId: 'gpt-5.4' })
+      ],
+      accounts,
+      modelsByAccount
+    )
+    expect(issues.map((issue) => `${issue.rowNumber}:${issue.kind}`)).toEqual([
+      '1:account_required',
+      '2:model_required',
+      '3:model_unavailable'
+    ])
+    expect(requests).toHaveLength(1)
+    expect(requests[0].rowNumber).toBe(4)
+  })
+
+  it('完整三元组重复时拒绝后面的行并指向先出现的行', () => {
+    const { requests, issues } = validatePlanRows(
+      [
+        draft({ accountId: 1, modelId: 'gpt-5.4', reasoningEffort: 'high' }),
+        draft({ accountId: 1, modelId: 'gpt-5.4', reasoningEffort: 'high' }),
+        draft({ accountId: 1, modelId: 'gpt-5.4', reasoningEffort: 'low' })
+      ],
+      accounts,
+      modelsByAccount
+    )
+    expect(issues).toEqual([{ rowNumber: 2, kind: 'duplicate', duplicateOfRowNumber: 1 }])
+    expect(requests.map((request) => request.reasoningEffort)).toEqual(['high', 'low'])
+  })
+
+  it('图片题要求该行的模型具备图片生成能力', () => {
+    const imageModels = { 1: ['gpt-5.4', 'gpt-image-1'], 2: ['gpt-5.4'] }
+    const { requests, issues } = validatePlanRows(
+      [draft({ accountId: 1, modelId: 'gpt-5.4' }), draft({ accountId: 1, modelId: 'gpt-image-1' })],
+      accounts,
+      imageModels,
       { requireImageModel: true }
     )
-    expect(combinations.map((item) => item.modelId)).toEqual(['gpt-image-1', 'gpt-image-1'])
-    expect(skipped.filter((item) => item.reason === 'image_model_required')).toHaveLength(2)
+    expect(issues).toEqual([{ rowNumber: 1, kind: 'model_unavailable' }])
+    expect(requests.map((request) => request.modelId)).toEqual(['gpt-image-1'])
+  })
+
+  it('模型 id 前后空格被裁掉后再校验', () => {
+    const { requests } = validatePlanRows([draft({ modelId: ' gpt-5.4 ' })], accounts, modelsByAccount)
+    expect(requests[0].modelId).toBe('gpt-5.4')
+  })
+})
+
+describe('snapshotPlanRows', () => {
+  it('冻结提交瞬间的行配置，之后的编辑不影响快照', () => {
+    const rows: PlanRowDraft[] = [
+      { accountId: 1, modelId: 'gpt-5.4', reasoningEffort: 'high' }
+    ]
+    const snapshot = snapshotPlanRows(rows)
+    rows[0].accountId = 2
+    rows[0].modelId = 'gpt-5.4-mini'
+    rows[0].reasoningEffort = 'low'
+    expect(snapshot).toEqual([{ accountId: 1, modelId: 'gpt-5.4', reasoningEffort: 'high' }])
   })
 })
 

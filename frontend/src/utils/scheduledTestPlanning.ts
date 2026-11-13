@@ -1,6 +1,6 @@
 /**
  * 定时测试页的纯逻辑工具。
- * 只做纯计算（cron 校验、模型能力判断、账号×模型组合、结果聚合与过滤、结果快照适配），
+ * 只做纯计算（cron 校验、模型能力判断、逐条配置行校验、结果聚合与过滤、结果快照适配），
  * 不发起请求、不依赖组件，便于单测覆盖。
  */
 
@@ -81,74 +81,110 @@ export function isImageCapableModel(platform: string | undefined, modelId: strin
   return false
 }
 
-/** 参与「账号 × 模型」笛卡尔积的账号信息。 */
-export interface PlanAccountInput {
+/** 选择账号时需要的账号信息。 */
+export interface PlanAccountRef {
   id: number
   name: string
   platform?: string
 }
 
-/** 一条待创建的计划组合。 */
-export interface PlanCombination {
+/**
+ * 一条待创建配置的草稿：一个账号 → 该账号的一个模型 → 该行的思考强度。
+ * 三者一对一绑定，不做账号与模型的并集或笛卡尔积。
+ */
+export interface PlanRowDraft {
+  accountId: number | null
+  modelId: string
+  reasoningEffort: string
+}
+
+/** 行级校验问题；rowNumber 从 1 开始，便于直接提示「第 N 条配置」。 */
+export interface PlanRowIssue {
+  rowNumber: number
+  kind: 'account_required' | 'model_required' | 'model_unavailable' | 'duplicate'
+  /** 重复时指向先出现的那一行 */
+  duplicateOfRowNumber?: number
+}
+
+/** 校验通过、可直接用于创建请求的一行配置。 */
+export interface PlanRowRequest {
+  rowNumber: number
   accountId: number
   accountName: string
   modelId: string
+  reasoningEffort: string
 }
 
-/** 因模型在该账号不可用而被跳过的组合。 */
-export interface SkippedCombination {
-  accountId: number
-  accountName: string
-  modelId: string
-  reason: 'model_unavailable' | 'image_model_required'
+export interface ValidatePlanRowsResult {
+  requests: PlanRowRequest[]
+  issues: PlanRowIssue[]
 }
 
-export interface BuildCombinationsResult {
-  combinations: PlanCombination[]
-  skipped: SkippedCombination[]
+/** 复制行配置草稿，供提交时冻结快照（之后的编辑不影响本次提交）。 */
+export function snapshotPlanRows(rows: PlanRowDraft[]): PlanRowDraft[] {
+  return rows.map((row) => ({
+    accountId: row.accountId,
+    modelId: row.modelId,
+    reasoningEffort: row.reasoningEffort
+  }))
 }
 
 /**
- * 生成「账号 × 模型」组合。
- * 不把账号 A 独有的模型静默配置给账号 B：某账号缺少该模型时跳过并记录原因，
- * 图片题还要求模型具备图片生成能力。
+ * 校验逐条配置行并生成创建请求。
+ * 每行只绑定自己的账号与模型：账号缺失、模型未选、模型不在该账号可用范围内、
+ * 图片题模型不具备图片能力、以及完全相同的三元组重复，都按行报出问题并阻止提交。
  */
-export function buildPlanCombinations(
-  accounts: PlanAccountInput[],
-  modelIds: string[],
+export function validatePlanRows(
+  rows: PlanRowDraft[],
+  accounts: PlanAccountRef[],
   modelsByAccount: Record<number, string[]>,
   options: { requireImageModel?: boolean } = {}
-): BuildCombinationsResult {
-  const combinations: PlanCombination[] = []
-  const skipped: SkippedCombination[] = []
+): ValidatePlanRowsResult {
+  const accountById = new Map(accounts.map((account) => [account.id, account]))
   const requireImageModel = options.requireImageModel === true
+  const requests: PlanRowRequest[] = []
+  const issues: PlanRowIssue[] = []
+  // 完整三元组去重：避免同一账号、模型、强度被误建成多个计划。
+  const seenTriples = new Map<string, number>()
 
-  for (const account of accounts) {
-    const available = new Set(modelsByAccount[account.id] ?? [])
-    for (const modelId of modelIds) {
-      if (!available.has(modelId)) {
-        skipped.push({
-          accountId: account.id,
-          accountName: account.name,
-          modelId,
-          reason: 'model_unavailable'
-        })
-        continue
-      }
-      if (requireImageModel && !isImageCapableModel(account.platform, modelId)) {
-        skipped.push({
-          accountId: account.id,
-          accountName: account.name,
-          modelId,
-          reason: 'image_model_required'
-        })
-        continue
-      }
-      combinations.push({ accountId: account.id, accountName: account.name, modelId })
+  rows.forEach((row, index) => {
+    const rowNumber = index + 1
+    const account = row.accountId === null ? undefined : accountById.get(row.accountId)
+    if (!account) {
+      issues.push({ rowNumber, kind: 'account_required' })
+      return
     }
-  }
+    const modelId = row.modelId.trim()
+    if (!modelId) {
+      issues.push({ rowNumber, kind: 'model_required' })
+      return
+    }
+    const available = modelsByAccount[account.id] ?? []
+    const usable =
+      available.includes(modelId) &&
+      (!requireImageModel || isImageCapableModel(account.platform, modelId))
+    if (!usable) {
+      issues.push({ rowNumber, kind: 'model_unavailable' })
+      return
+    }
 
-  return { combinations, skipped }
+    const tripleKey = `${account.id}\u0000${modelId}\u0000${row.reasoningEffort}`
+    const duplicateOfRowNumber = seenTriples.get(tripleKey)
+    if (duplicateOfRowNumber !== undefined) {
+      issues.push({ rowNumber, kind: 'duplicate', duplicateOfRowNumber })
+      return
+    }
+    seenTriples.set(tripleKey, rowNumber)
+    requests.push({
+      rowNumber,
+      accountId: account.id,
+      accountName: account.name,
+      modelId,
+      reasoningEffort: row.reasoningEffort
+    })
+  })
+
+  return { requests, issues }
 }
 
 /**

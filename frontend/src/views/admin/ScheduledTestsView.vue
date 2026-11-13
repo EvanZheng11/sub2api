@@ -83,124 +83,132 @@
           </p>
         </div>
 
-        <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <!-- 账号多选 -->
-          <div class="rounded-xl border border-gray-200 dark:border-dark-600">
-            <div class="flex items-center justify-between border-b border-gray-100 px-3 py-2 dark:border-dark-700">
+        <div class="space-y-4">
+          <!-- 逐条绑定：每条配置 = 一个账号 → 该账号的模型 → 该行思考强度 -->
+          <div class="space-y-3">
+            <div class="flex flex-wrap items-baseline justify-between gap-2">
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                {{ t('admin.scheduledTestCenter.accounts') }}
+                {{ t('admin.scheduledTestCenter.bindings') }}
               </span>
               <span class="text-xs text-gray-500 dark:text-dark-400">
-                {{ t('admin.scheduledTestCenter.selectedCount', { count: selectedAccountIds.length }) }}
+                {{ t('admin.scheduledTestCenter.bindingsHint') }}
               </span>
             </div>
-            <div class="px-3 py-2">
-              <input
-                v-model="accountSearch"
-                type="text"
-                class="input input-sm"
-                :placeholder="t('admin.scheduledTestCenter.accountSearch')"
-              />
-            </div>
-            <div class="max-h-48 overflow-y-auto px-3 pb-2">
-              <div v-if="loadingAccounts" class="py-2 text-xs text-gray-500 dark:text-dark-400">
-                {{ t('common.loading') }}
-              </div>
-              <div v-else-if="accountError" class="py-2 text-xs text-orange-600 dark:text-orange-400">
-                {{ accountError }}
-              </div>
-              <template v-else>
-                <label
-                  v-for="account in filteredAccounts"
-                  :key="account.id"
-                  class="flex cursor-pointer items-center gap-2 py-1 text-sm text-gray-700 dark:text-gray-300"
-                >
-                  <input
-                    type="checkbox"
-                    :checked="selectedAccountIds.includes(account.id)"
-                    :data-testid="`account-checkbox-${account.id}`"
-                    @change="toggleAccount(account.id)"
-                  />
-                  <span class="truncate">{{ account.name }}</span>
-                  <span class="text-xs text-gray-400 dark:text-dark-500">{{ account.platform }}</span>
-                </label>
-                <p
-                  v-if="filteredAccounts.length === 0"
-                  class="py-2 text-xs text-gray-500 dark:text-dark-400"
-                >
-                  {{ t('admin.scheduledTestCenter.accountsEmpty') }}
-                </p>
-              </template>
-            </div>
-          </div>
 
-          <!-- 模型多选 -->
-          <div class="rounded-xl border border-gray-200 dark:border-dark-600">
-            <div class="flex items-center justify-between border-b border-gray-100 px-3 py-2 dark:border-dark-700">
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                {{ t('admin.scheduledTestCenter.models') }}
-              </span>
-              <span class="text-xs text-gray-500 dark:text-dark-400">
-                {{ t('admin.scheduledTestCenter.selectedCount', { count: selectedModelIds.length }) }}
-              </span>
-            </div>
-            <div class="max-h-56 overflow-y-auto px-3 py-2">
-              <p v-if="selectedAccountIds.length === 0" class="text-xs text-gray-500 dark:text-dark-400">
-                {{ t('admin.scheduledTestCenter.selectAccountFirst') }}
-              </p>
-              <div v-else-if="loadingModelsFor.length > 0" class="text-xs text-gray-500 dark:text-dark-400">
-                {{ t('admin.scheduledTestCenter.modelsLoading') }}
-              </div>
-              <template v-else>
-                <p v-for="(message, index) in selectedModelErrors" :key="index" class="text-xs text-orange-600 dark:text-orange-400">
-                  {{ message }}
-                </p>
-                <label
-                  v-for="candidate in modelCandidates"
-                  :key="candidate.id"
-                  class="flex cursor-pointer items-center gap-2 py-1 text-sm text-gray-700 dark:text-gray-300"
-                >
-                  <input
-                    type="checkbox"
-                    :checked="selectedModelIds.includes(candidate.id)"
-                    :data-testid="`model-checkbox-${candidate.id}`"
-                    @change="toggleModel(candidate.id)"
-                  />
-                  <span class="truncate">{{ candidate.displayName }}</span>
-                  <span
-                    v-if="!candidate.availableOnAll"
-                    class="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-700 dark:bg-amber-500/20 dark:text-amber-300"
-                  >
-                    {{ t('admin.scheduledTestCenter.modelPartial') }}
-                  </span>
-                </label>
-                <p v-if="modelCandidates.length === 0" class="text-xs text-gray-500 dark:text-dark-400">
-                  {{
-                    requireImageModel
-                      ? t('admin.scheduledTestCenter.noImageModel')
-                      : t('admin.scheduledTestCenter.modelsEmpty')
-                  }}
-                </p>
-              </template>
-            </div>
-          </div>
-
-          <!-- 思考强度 -->
-          <div>
-            <label class="input-label" for="scheduled-test-reasoning">
-              {{ t('admin.accounts.reasoningEffortLabel') }}
-            </label>
-            <Select
-              id="scheduled-test-reasoning"
-              v-model="reasoningEffort"
-              :options="reasoningEffortOptions"
-            />
-            <p class="input-hint" data-testid="reasoning-effort-hint">
-              {{ t('admin.scheduledTestCenter.reasoningEffortHint') }}
+            <p v-if="loadingAccounts" class="text-xs text-gray-500 dark:text-dark-400">
+              {{ t('common.loading') }}
             </p>
+            <p v-else-if="accountError" class="text-xs text-orange-600 dark:text-orange-400">
+              {{ accountError }}
+            </p>
+
+            <div
+              v-for="(row, index) in planRows"
+              :key="row.id"
+              class="rounded-xl border border-gray-200 p-3 dark:border-dark-600"
+              :data-testid="`plan-row-${index}`"
+            >
+              <div
+                class="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
+              >
+                <!-- 该行账号 -->
+                <div>
+                  <label class="input-label" :for="`plan-row-account-${index}`">
+                    {{ t('admin.scheduledTestCenter.rowAccount') }}
+                  </label>
+                  <Select
+                    :id="`plan-row-account-${index}`"
+                    :model-value="row.accountId"
+                    :options="accountOptions"
+                    :searchable="true"
+                    :disabled="creating || loadingAccounts"
+                    :placeholder="t('admin.scheduledTestCenter.rowAccountPlaceholder')"
+                    @update:model-value="(value) => onRowAccountChange(row.id, value)"
+                  />
+                </div>
+
+                <!-- 该行模型：只列当前账号可用模型 -->
+                <div>
+                  <label class="input-label" :for="`plan-row-model-${index}`">
+                    {{ t('admin.scheduledTestCenter.rowModel') }}
+                  </label>
+                  <Select
+                    :id="`plan-row-model-${index}`"
+                    :model-value="row.modelId"
+                    :options="modelOptionsForRow(row)"
+                    :disabled="creating || row.accountId === null || rowModelLoading(row)"
+                    :placeholder="rowModelPlaceholder(row)"
+                    @update:model-value="(value) => onRowModelChange(row.id, value)"
+                  />
+                  <p
+                    v-if="rowModelError(row)"
+                    class="mt-1 text-xs text-orange-600 dark:text-orange-400"
+                  >
+                    {{ rowModelError(row) }}
+                  </p>
+                  <p
+                    v-else-if="rowModelEmptyHint(row)"
+                    class="mt-1 text-xs text-gray-500 dark:text-dark-400"
+                  >
+                    {{ rowModelEmptyHint(row) }}
+                  </p>
+                </div>
+
+                <!-- 该行思考强度 -->
+                <div>
+                  <label class="input-label" :for="`plan-row-reasoning-${index}`">
+                    {{ t('admin.scheduledTestCenter.rowReasoning') }}
+                  </label>
+                  <Select
+                    :id="`plan-row-reasoning-${index}`"
+                    :model-value="row.reasoningEffort"
+                    :options="reasoningEffortOptions"
+                    :disabled="creating"
+                    @update:model-value="(value) => onRowReasoningChange(row.id, value)"
+                  />
+                </div>
+
+                <div class="flex items-end">
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-sm"
+                    :disabled="creating || planRows.length <= 1"
+                    :title="t('admin.scheduledTestCenter.removeRow')"
+                    :data-testid="`remove-plan-row-${index}`"
+                    @click="removePlanRow(row.id)"
+                  >
+                    <Icon name="trash" size="sm" />
+                  </button>
+                </div>
+              </div>
+
+              <p
+                v-if="planRowIssues[row.id]"
+                class="mt-2 text-xs text-red-600 dark:text-red-400"
+                :data-testid="`plan-row-issue-${index}`"
+              >
+                {{ planRowIssues[row.id] }}
+              </p>
+            </div>
+
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                :disabled="creating"
+                data-testid="add-plan-row"
+                @click="addPlanRow"
+              >
+                <Icon name="plus" size="sm" class="mr-1" />
+                {{ t('admin.scheduledTestCenter.addRow') }}
+              </button>
+              <p class="input-hint max-w-xl" data-testid="reasoning-effort-hint">
+                {{ t('admin.scheduledTestCenter.reasoningEffortHint') }}
+              </p>
+            </div>
           </div>
 
-          <!-- 频率 -->
+          <!-- 频率：所有配置行共享 -->
           <div class="space-y-2">
             <label class="input-label" for="scheduled-test-cron-custom">
               {{ t('admin.scheduledTestCenter.frequency.title') }}
@@ -276,26 +284,19 @@
             {{
               t('admin.scheduledTestCenter.createReport', {
                 success: createReport.success,
-                failed: createReport.failures.length,
-                skipped: createReport.skipped.length
+                failed: createReport.failures.length
               })
             }}
           </p>
           <ul v-if="createReport.failures.length > 0" class="mt-1 list-inside list-disc text-xs">
-            <li v-for="failure in createReport.failures" :key="failure.label">
+            <li v-for="failure in createReport.failures" :key="failure.rowNumber">
+              {{ t('admin.scheduledTestCenter.failureRow', { row: failure.rowNumber }) }} ·
               {{ failure.label }}：{{ failure.reason }}
             </li>
           </ul>
-          <ul v-if="createReport.skipped.length > 0" class="mt-1 list-inside list-disc text-xs">
-            <li v-for="item in createReport.skipped" :key="`${item.accountId}-${item.modelId}`">
-              {{ item.accountName }} · {{ item.modelId }}：
-              {{
-                item.reason === 'image_model_required'
-                  ? t('admin.scheduledTestCenter.skipImageModel')
-                  : t('admin.scheduledTestCenter.skipModelUnavailable')
-              }}
-            </li>
-          </ul>
+          <p v-if="createReport.failures.length > 0" class="mt-1 text-xs">
+            {{ t('admin.scheduledTestCenter.failedRowsKept') }}
+          </p>
         </div>
 
         <div class="flex flex-wrap items-center justify-end gap-2">
@@ -497,15 +498,16 @@ import { accountTestReasoningEffortOptions } from '@/components/admin/account/ac
 import {
   SCHEDULED_TEST_CRON_PRESETS,
   buildAccountRows,
-  buildPlanCombinations,
   filterEntriesByModels,
   isImageCapableModel,
-  isValidCronExpression
+  isValidCronExpression,
+  snapshotPlanRows,
+  validatePlanRows
 } from '@/utils/scheduledTestPlanning'
 import type {
+  PlanRowIssue,
   ScheduledAccountRow,
-  ScheduledResultViewModel,
-  SkippedCombination
+  ScheduledResultViewModel
 } from '@/utils/scheduledTestPlanning'
 import type {
   AccountListItem,
@@ -543,17 +545,60 @@ const requireImageModel = computed(() => activeQuestion.value?.type === 'image')
 const accounts = ref<AccountListItem[]>([])
 const loadingAccounts = ref(false)
 const accountError = ref('')
-const accountSearch = ref('')
-const selectedAccountIds = ref<number[]>([])
 
 const modelsByAccount = reactive<Record<number, string[]>>({})
 const modelDisplayNames = reactive<Record<string, string>>({})
 const modelErrors = reactive<Record<number, string>>({})
 const loadingModelsFor = ref<number[]>([])
-const selectedModelIds = ref<string[]>([])
+
+// ---------- 逐条配置行（账号 → 模型 → 思考强度一对一绑定） ----------
+interface PlanRowState {
+  /** 行标识：删除/新增行时保持各行的编辑状态不串行 */
+  id: number
+  accountId: number | null
+  modelId: string
+  reasoningEffort: string
+}
+
+let planRowSeq = 0
+
+function createPlanRow(): PlanRowState {
+  planRowSeq += 1
+  return { id: planRowSeq, accountId: null, modelId: '', reasoningEffort: '' }
+}
+
+// 表单默认带一行空配置，至少保留一行，避免出现没有任何输入项的空白表单。
+const planRows = ref<PlanRowState[]>([createPlanRow()])
+
+// 行级校验提示：key 为行 id，提交校验失败时按行显示，避免整表单只有一句笼统报错。
+const planRowIssues = reactive<Record<number, string>>({})
+
+function clearPlanRowIssues() {
+  for (const key of Object.keys(planRowIssues)) delete planRowIssues[Number(key)]
+}
+
+function planRowIssueText(issue: PlanRowIssue): string {
+  switch (issue.kind) {
+    case 'account_required':
+      return t('admin.scheduledTestCenter.issueAccountRequired')
+    case 'model_required':
+      return t('admin.scheduledTestCenter.issueModelRequired')
+    case 'model_unavailable':
+      return t('admin.scheduledTestCenter.issueModelUnavailable')
+    case 'duplicate':
+      return t('admin.scheduledTestCenter.issueDuplicate', { row: issue.duplicateOfRowNumber })
+  }
+}
+
+/** 账号下拉选项：沿用账号 lite 列表，下拉自带搜索。 */
+const accountOptions = computed(() =>
+  accounts.value.map((account) => ({
+    value: account.id,
+    label: account.platform ? `${account.name} · ${account.platform}` : account.name
+  }))
+)
 
 // ---------- 思考强度与频率 ----------
-const reasoningEffort = ref('')
 const reasoningEffortOptions = computed(() => [
   { value: '', label: t('admin.accounts.reasoningEffortDefault') },
   ...accountTestReasoningEffortOptions().map((value) => ({ value, label: value }))
@@ -575,8 +620,7 @@ const createProgress = ref(0)
 const createTotal = ref(0)
 const createReport = ref<{
   success: number
-  failures: Array<{ label: string; reason: string }>
-  skipped: SkippedCombination[]
+  failures: Array<{ rowNumber: number; label: string; reason: string }>
 } | null>(null)
 
 // ---------- 计划与结果 ----------
@@ -600,51 +644,49 @@ const updatingPlanIds = ref<number[]>([])
 // 请求序号：切换题目/刷新/卸载时递增，旧请求返回后直接丢弃，避免覆盖新数据。
 let loadSeq = 0
 
-const filteredAccounts = computed(() => {
-  const keyword = accountSearch.value.trim().toLowerCase()
-  if (!keyword) return accounts.value
-  return accounts.value.filter((account) =>
-    `${account.name} ${account.platform}`.toLowerCase().includes(keyword)
-  )
-})
-
 function accountPlatform(accountId: number): string | undefined {
   return accounts.value.find((account) => account.id === accountId)?.platform
 }
 
-/** 候选模型：所选账号可用模型的并集；图片题只保留具备图片生成能力的模型。 */
-const modelCandidates = computed(() => {
-  const ids = selectedAccountIds.value
-  const union = new Set<string>()
-  for (const id of ids) {
-    for (const modelId of modelsByAccount[id] ?? []) union.add(modelId)
-  }
-  const candidates: Array<{
-    id: string
-    displayName: string
-    availableOnAll: boolean
-  }> = []
-  for (const modelId of [...union].sort()) {
-    const owners = ids.filter((id) => (modelsByAccount[id] ?? []).includes(modelId))
-    if (requireImageModel.value) {
-      const imageCapable = owners.some((id) => isImageCapableModel(accountPlatform(id), modelId))
-      if (!imageCapable) continue
-    }
-    candidates.push({
-      id: modelId,
-      displayName: modelDisplayNames[modelId] || modelId,
-      availableOnAll: owners.length === ids.length
-    })
-  }
-  return candidates
-})
+/** 该行候选模型：只取本行账号的可用模型，图片题再按图片生成能力过滤，不与其它行合并。 */
+function rowModelIds(row: PlanRowState): string[] {
+  if (row.accountId === null) return []
+  const platform = accountPlatform(row.accountId)
+  return (modelsByAccount[row.accountId] ?? []).filter(
+    (modelId) => !requireImageModel.value || isImageCapableModel(platform, modelId)
+  )
+}
+
+function modelOptionsForRow(row: PlanRowState): Array<{ value: string; label: string }> {
+  return [...rowModelIds(row)]
+    .sort((a, b) => a.localeCompare(b))
+    .map((modelId) => ({ value: modelId, label: modelDisplayNames[modelId] || modelId }))
+}
+
+function rowModelLoading(row: PlanRowState): boolean {
+  return row.accountId !== null && loadingModelsFor.value.includes(row.accountId)
+}
+
+function rowModelError(row: PlanRowState): string {
+  return row.accountId === null ? '' : modelErrors[row.accountId] ?? ''
+}
+
+/** 该账号没有可选的模型时给出具体原因，避免用户对着空下拉猜。 */
+function rowModelEmptyHint(row: PlanRowState): string {
+  if (row.accountId === null || rowModelLoading(row) || rowModelError(row)) return ''
+  if (rowModelIds(row).length > 0) return ''
+  return requireImageModel.value
+    ? t('admin.scheduledTestCenter.noImageModel')
+    : t('admin.scheduledTestCenter.modelsEmpty')
+}
+
+function rowModelPlaceholder(row: PlanRowState): string {
+  if (row.accountId === null) return t('admin.scheduledTestCenter.selectAccountFirst')
+  if (rowModelLoading(row)) return t('admin.scheduledTestCenter.modelsLoading')
+  return t('admin.scheduledTestCenter.rowModelPlaceholder')
+}
 
 const rows = computed(() => buildAccountRows(plans.value, resultsByPlanId))
-
-// 只展示所选账号的模型加载失败提示，避免历史失败信息干扰。
-const selectedModelErrors = computed(() =>
-  selectedAccountIds.value.map((id) => modelErrors[id]).filter((message): message is string => Boolean(message))
-)
 
 function visibleEntries(row: ScheduledAccountRow) {
   return filterEntriesByModels(row.entries, rowModelFilters[row.accountId] ?? [])
@@ -732,16 +774,44 @@ async function loadModelsForAccounts(accountIds: number[]) {
   await Promise.all(Array.from({ length: Math.min(3, missing.length) }, () => worker()))
 }
 
-function toggleAccount(accountId: number) {
-  selectedAccountIds.value = selectedAccountIds.value.includes(accountId)
-    ? selectedAccountIds.value.filter((id) => id !== accountId)
-    : [...selectedAccountIds.value, accountId]
+function findPlanRow(rowId: number): PlanRowState | undefined {
+  return planRows.value.find((row) => row.id === rowId)
 }
 
-function toggleModel(modelId: string) {
-  selectedModelIds.value = selectedModelIds.value.includes(modelId)
-    ? selectedModelIds.value.filter((id) => id !== modelId)
-    : [...selectedModelIds.value, modelId]
+/** 切换账号：立即清空该行旧模型，只影响本行，并按需加载该账号可用模型。 */
+function onRowAccountChange(rowId: number, value: string | number | boolean | null | undefined) {
+  const row = findPlanRow(rowId)
+  if (!row) return
+  const nextId = typeof value === 'number' ? value : Number(value)
+  row.accountId = value === null || value === '' || !Number.isFinite(nextId) ? null : nextId
+  row.modelId = ''
+  delete planRowIssues[rowId]
+  if (row.accountId !== null) void loadModelsForAccounts([row.accountId])
+}
+
+function onRowModelChange(rowId: number, value: string | number | boolean | null | undefined) {
+  const row = findPlanRow(rowId)
+  if (!row) return
+  row.modelId = value === null || value === undefined ? '' : String(value)
+  delete planRowIssues[rowId]
+}
+
+function onRowReasoningChange(rowId: number, value: string | number | boolean | null | undefined) {
+  const row = findPlanRow(rowId)
+  if (!row) return
+  row.reasoningEffort = value === null || value === undefined ? '' : String(value)
+  delete planRowIssues[rowId]
+}
+
+function addPlanRow() {
+  planRows.value = [...planRows.value, createPlanRow()]
+}
+
+function removePlanRow(rowId: number) {
+  // 至少保留一行，避免表单变成没有任何输入项。
+  if (planRows.value.length <= 1) return
+  planRows.value = planRows.value.filter((row) => row.id !== rowId)
+  delete planRowIssues[rowId]
 }
 
 function selectCronPreset(value: string) {
@@ -753,24 +823,14 @@ function selectCronCustom() {
   cronMode.value = 'custom'
 }
 
-watch(
-  () => [...selectedAccountIds.value],
-  (ids) => {
-    void loadModelsForAccounts(ids)
-  }
-)
-
-// 候选模型变化（换账号/切到图片题）后，把已经不可选的模型从选择里剔除。
-watch(
-  () => modelCandidates.value.map((candidate) => candidate.id).join(','),
-  () => {
-    const allowed = new Set(modelCandidates.value.map((candidate) => candidate.id))
-    const pruned = selectedModelIds.value.filter((id) => allowed.has(id))
-    if (pruned.length !== selectedModelIds.value.length) {
-      selectedModelIds.value = pruned
+// 切到图片题后，把该行已不再可选的模型清空，避免提交非法组合。
+watch(requireImageModel, () => {
+  for (const row of planRows.value) {
+    if (row.modelId && !rowModelIds(row).includes(row.modelId)) {
+      row.modelId = ''
     }
   }
-)
+})
 
 function selectTab(key: string) {
   if (activeTab.value === key) return
@@ -783,6 +843,7 @@ function toggleCreateForm() {
   if (showCreateForm.value) {
     formError.value = ''
     createReport.value = null
+    clearPlanRowIssues()
   }
 }
 
@@ -790,13 +851,11 @@ function resetCreateForm() {
   showCreateForm.value = false
   formError.value = ''
   createReport.value = null
-  selectedAccountIds.value = []
-  selectedModelIds.value = []
-  reasoningEffort.value = ''
+  clearPlanRowIssues()
+  planRows.value = [createPlanRow()]
   cronMode.value = 'preset'
   cronPreset.value = SCHEDULED_TEST_CRON_PRESETS[0].value
   cronCustom.value = ''
-  accountSearch.value = ''
 }
 
 async function reloadAll() {
@@ -857,17 +916,10 @@ async function refreshRow(row: ScheduledAccountRow) {
 async function handleCreate() {
   formError.value = ''
   createReport.value = null
+  clearPlanRowIssues()
 
   if (!activeQuestionId.value) {
     formError.value = t('admin.scheduledTestCenter.selectQuestionFirst')
-    return
-  }
-  if (selectedAccountIds.value.length === 0) {
-    formError.value = t('admin.scheduledTestCenter.accountsRequired')
-    return
-  }
-  if (selectedModelIds.value.length === 0) {
-    formError.value = t('admin.scheduledTestCenter.modelsRequired')
     return
   }
   if (loadingModelsFor.value.length > 0) {
@@ -879,49 +931,59 @@ async function handleCreate() {
     return
   }
 
-  const selectedAccounts = accounts.value
-    .filter((account) => selectedAccountIds.value.includes(account.id))
-    .map((account) => ({ id: account.id, name: account.name, platform: account.platform }))
-  const modelsByAccountIds: Record<number, string[]> = {}
-  for (const account of selectedAccounts) {
-    modelsByAccountIds[account.id] = modelsByAccount[account.id] ?? []
-  }
-  const { combinations, skipped } = buildPlanCombinations(
-    selectedAccounts,
-    selectedModelIds.value,
-    modelsByAccountIds,
+  // 冻结提交瞬间的行配置：创建过程中即使表单被改动，也按本次快照逐条创建。
+  const frozenRows = snapshotPlanRows(planRows.value)
+  const frozenRowIds = planRows.value.map((row) => row.id)
+  const { requests, issues } = validatePlanRows(
+    frozenRows,
+    accounts.value.map((account) => ({
+      id: account.id,
+      name: account.name,
+      platform: account.platform
+    })),
+    modelsByAccount,
     { requireImageModel: requireImageModel.value }
   )
 
-  if (combinations.length === 0) {
-    formError.value = t('admin.scheduledTestCenter.noCombination')
-    createReport.value = { success: 0, failures: [], skipped }
+  if (issues.length > 0) {
+    // 行级问题按行标出，整体不提交，避免把空行/非法模型/重复三元组建成计划。
+    for (const issue of issues) {
+      const rowId = frozenRowIds[issue.rowNumber - 1]
+      if (rowId !== undefined) planRowIssues[rowId] = planRowIssueText(issue)
+    }
+    formError.value = t('admin.scheduledTestCenter.rowIssuesSummary', { count: issues.length })
+    return
+  }
+  if (requests.length === 0) {
+    formError.value = t('admin.scheduledTestCenter.rowIssuesSummary', { count: 0 })
     return
   }
 
   creating.value = true
-  createTotal.value = combinations.length
+  createTotal.value = requests.length
   createProgress.value = 0
-  const failures: Array<{ label: string; reason: string }> = []
+  const failures: Array<{ rowNumber: number; rowId: number; label: string; reason: string }> = []
   let success = 0
-  const queue = [...combinations]
+  const queue = [...requests]
   const worker = async () => {
     while (queue.length > 0) {
-      const combination = queue.shift()!
+      const request = queue.shift()!
       try {
         await adminAPI.scheduledTests.create({
-          account_id: combination.accountId,
-          model_id: combination.modelId,
+          account_id: request.accountId,
+          model_id: request.modelId,
           cron_expression: cronExpression.value,
           enabled: true,
           max_results: DEFAULT_MAX_RESULTS,
           test_question_id: activeQuestionId.value as number,
-          ...(reasoningEffort.value ? { reasoning_effort: reasoningEffort.value } : {})
+          ...(request.reasoningEffort ? { reasoning_effort: request.reasoningEffort } : {})
         })
         success += 1
       } catch (error: any) {
         failures.push({
-          label: `${combination.accountName} · ${combination.modelId}`,
+          rowNumber: request.rowNumber,
+          rowId: frozenRowIds[request.rowNumber - 1],
+          label: `${request.accountName} · ${request.modelId}`,
           reason: error?.message || t('admin.scheduledTestCenter.createFailed')
         })
       } finally {
@@ -932,13 +994,21 @@ async function handleCreate() {
 
   try {
     await Promise.all(
-      Array.from({ length: Math.min(CREATE_CONCURRENCY, combinations.length) }, () => worker())
+      Array.from({ length: Math.min(CREATE_CONCURRENCY, requests.length) }, () => worker())
     )
   } finally {
     creating.value = false
   }
 
-  createReport.value = { success, failures, skipped }
+  // 只保留失败行：重试时不会把已成功的计划再创建一遍。
+  if (failures.length > 0) {
+    const failedRowIds = new Set(failures.map((failure) => failure.rowId))
+    planRows.value = planRows.value.filter((row) => failedRowIds.has(row.id))
+  }
+  createReport.value = {
+    success,
+    failures: failures.map(({ rowNumber, label, reason }) => ({ rowNumber, label, reason }))
+  }
   if (success > 0 && failures.length === 0) {
     appStore.showSuccess(t('admin.scheduledTestCenter.createSuccess', { count: success }))
   } else if (success > 0) {
