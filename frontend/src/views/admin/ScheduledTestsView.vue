@@ -748,19 +748,22 @@ function endRunSession(session: PlanRunSession, outcome?: PlanRunOutcome) {
 /** 只刷新这条计划所属账号的结果行：不重载整页，也不清用户当前模型过滤。 */
 async function refreshPlanResults(planId: number) {
   if (!plans.value.some((plan) => plan.id === planId)) return
+  const seq = loadSeq
   loadingResultsFor.value = [...new Set([...loadingResultsFor.value, planId])]
   try {
     const results = await adminAPI.scheduledTests.listResults(planId, RESULT_LIMIT)
-    // 期间切题或计划已不在当前列表时丢弃，避免旧题目的结果覆盖当前行。
-    if (!plans.value.some((plan) => plan.id === planId)) return
+    // 切题、刷新或卸载后丢弃旧请求，避免旧结果覆盖当前行。
+    if (seq !== loadSeq || !plans.value.some((plan) => plan.id === planId)) return
     resultsByPlanId[planId] = results
     delete resultErrors[planId]
   } catch (error: any) {
-    if (!plans.value.some((plan) => plan.id === planId)) return
+    if (seq !== loadSeq || !plans.value.some((plan) => plan.id === planId)) return
     console.error('[定时测试] 立即执行后刷新结果失败', planId)
     resultErrors[planId] = error?.message || t('admin.scheduledTestCenter.resultsLoadFailed')
   } finally {
-    loadingResultsFor.value = loadingResultsFor.value.filter((id) => id !== planId)
+    if (seq === loadSeq) {
+      loadingResultsFor.value = loadingResultsFor.value.filter((id) => id !== planId)
+    }
   }
 }
 
