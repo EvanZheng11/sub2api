@@ -933,6 +933,8 @@ async function handleCreate() {
 
   // 冻结提交瞬间的行配置：创建过程中即使表单被改动，也按本次快照逐条创建。
   const frozenRows = snapshotPlanRows(planRows.value)
+  const frozenQuestionId = activeQuestionId.value
+  const frozenCronExpression = cronExpression.value
   const frozenRowIds = planRows.value.map((row) => row.id)
   const { requests, issues } = validatePlanRows(
     frozenRows,
@@ -972,10 +974,10 @@ async function handleCreate() {
         await adminAPI.scheduledTests.create({
           account_id: request.accountId,
           model_id: request.modelId,
-          cron_expression: cronExpression.value,
+          cron_expression: frozenCronExpression,
           enabled: true,
           max_results: DEFAULT_MAX_RESULTS,
-          test_question_id: activeQuestionId.value as number,
+          test_question_id: frozenQuestionId,
           ...(request.reasoningEffort ? { reasoning_effort: request.reasoningEffort } : {})
         })
         success += 1
