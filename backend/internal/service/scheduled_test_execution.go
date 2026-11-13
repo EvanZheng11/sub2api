@@ -24,6 +24,7 @@ type scheduledTestCapture struct {
 	mediaBytes int
 	model      string
 	account    *Account
+	incomplete bool
 }
 
 func (r *scheduledTestCapture) capture(event TestEvent) {
@@ -42,6 +43,7 @@ func (r *scheduledTestCapture) capture(event TestEvent) {
 		if event.Type == "content" {
 			remaining := maxTestRecordResponseBytes - r.recorder.text.Len()
 			if len(event.Text) > remaining {
+				r.incomplete = true
 				event.Text = strings.ToValidUTF8(event.Text[:remaining], "")
 			}
 		}
@@ -62,15 +64,18 @@ func (r *scheduledTestCapture) capture(event TestEvent) {
 		return
 	}
 	if len(r.media) >= maxTestRecordMediaFiles || validateAccountTestDataURL(raw, event.Type+"/") != nil {
+		r.incomplete = true
 		return
 	}
 	data, mime, err := decodeAccountTestDataURL(raw)
 	if err != nil || len(data) == 0 || len(data) > maxAccountTestMediaBytes || r.mediaBytes+len(data) > maxScheduledTestMediaTotalBytes {
+		r.incomplete = true
 		return
 	}
 	// 禁止 SVG 等可执行文档 MIME，复用已有媒体白名单中的被动格式。
 	mime = strings.ToLower(mime)
 	if _, ok := testRecordMediaExtensions[mime]; !ok || mime == "image/svg+xml" {
+		r.incomplete = true
 		return
 	}
 	r.mediaBytes += len(data)
@@ -170,6 +175,14 @@ func (s *AccountTestService) RunScheduledTest(ctx context.Context, plan *Schedul
 	input, _ := capture.recorder.finish(time.Now())
 	result.Status, result.ResponseText, result.ErrorMessage = input.Status, input.ResponseText, input.ErrorMessage
 	result.LatencyMs, result.FinishedAt, result.Media = input.LatencyMs, input.FinishedAt, capture.media
+	// 上游调用成功不代表结果已完整保存；显式标错，防止空图片或截断文件被误当成功。
+	if capture.incomplete {
+		result.Status = TestRecordStatusFailed
+		if result.ErrorMessage != "" {
+			result.ErrorMessage += "\n"
+		}
+		result.ErrorMessage += "结果未完整保存：正文超过 64 KiB，或媒体不是支持的内联格式/超过存储限制；仅保留可安全保存的部分。"
+	}
 	// 保留计划选择的模型标识供过滤；仅旧空模型探测记录实际默认模型。
 	if result.ModelID == "" && capture.model != "" {
 		result.ModelID = capture.model

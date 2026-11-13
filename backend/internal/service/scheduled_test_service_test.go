@@ -180,6 +180,19 @@ func TestScheduledExecutionImageAndFailure(t *testing.T) {
 	require.Contains(t, result.ErrorMessage, "测试题目不存在")
 }
 
+func TestScheduledExecutionTruncatedOutputIsNotSuccess(t *testing.T) {
+	account := reasoningTestOpenAIAccount()
+	upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(
+		"data: {\"type\":\"response.output_text.delta\",\"delta\":\"" + strings.Repeat("x", maxTestRecordResponseBytes+10) + "\"}\n\n" +
+			"data: {\"type\":\"response.completed\"}\n\n"))}}
+	svc := reasoningTestService(account, upstream)
+	result, err := svc.RunScheduledTest(context.Background(), &ScheduledTestPlan{AccountID: account.ID, ModelID: "gpt-5.4"})
+	require.NoError(t, err)
+	require.Equal(t, TestRecordStatusFailed, result.Status)
+	require.Len(t, result.ResponseText, maxTestRecordResponseBytes)
+	require.Contains(t, result.ErrorMessage, "结果未完整保存")
+}
+
 func TestScheduledExecutionLegacyConnectivity(t *testing.T) {
 	account := reasoningTestOpenAIAccount()
 	upstream := &httpUpstreamRecorder{resp: newJSONResponse(400, `{"error":{"message":"legacy probe"}}`)}
