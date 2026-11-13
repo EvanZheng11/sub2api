@@ -561,6 +561,18 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/scheduled-tests',
+    name: 'AdminScheduledTests',
+    component: () => import('@/views/admin/ScheduledTestsView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Scheduled Tests',
+      titleKey: 'admin.scheduledTestCenter.title',
+      descriptionKey: 'admin.scheduledTestCenter.description'
+    }
+  },
+  {
     // 普通用户也能进入题库：只读 + 新建 + 发起测试，不能修改/删除题目。
     path: '/test-questions',
     name: 'TestQuestions',

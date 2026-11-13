@@ -2533,6 +2533,21 @@ export interface ScheduledTestPlan {
   next_run_at: string | null
   created_at: string
   updated_at: string
+  // 定时测试页（按题库题目运行）新增字段：旧计划可能没有，读取时按可选处理。
+  test_question_id?: number | null
+  reasoning_effort?: string
+  // 列表接口补充的展示字段。
+  account_name?: string
+  question_title?: string
+}
+
+/** 定时测试结果中的媒体附件（图片/音频/视频）。 */
+export type ScheduledTestResultMediaType = 'image' | 'audio' | 'video'
+
+export interface ScheduledTestResultMedia {
+  type: ScheduledTestResultMediaType
+  url: string
+  mime_type?: string
 }
 
 export interface ScheduledTestResult {
@@ -2545,6 +2560,11 @@ export interface ScheduledTestResult {
   started_at: string
   finished_at: string
   created_at: string
+  // 结果快照字段：旧结果可能没有，展示时回退到计划上的当前值。
+  model_id?: string
+  reasoning_effort?: string
+  test_question_id?: number | null
+  media?: ScheduledTestResultMedia[]
 }
 
 export interface CreateScheduledTestPlanRequest {
@@ -2554,6 +2574,8 @@ export interface CreateScheduledTestPlanRequest {
   enabled?: boolean
   max_results?: number
   auto_recover?: boolean
+  test_question_id?: number
+  reasoning_effort?: string
 }
 
 export interface UpdateScheduledTestPlanRequest {
@@ -2562,6 +2584,8 @@ export interface UpdateScheduledTestPlanRequest {
   enabled?: boolean
   max_results?: number
   auto_recover?: boolean
+  test_question_id?: number
+  reasoning_effort?: string
 }
 
 // Payment types

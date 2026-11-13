@@ -485,6 +485,10 @@ const QuestionIcon = {
   render: () => h(Icon, { name: 'beaker' })
 }
 
+const ClockIcon = {
+  render: () => h(Icon, { name: 'clock' })
+}
+
 const MCPIcon = {
   render: () => h(Icon, { name: 'mcp' })
 }
@@ -805,6 +809,7 @@ const adminNavItems = computed((): NavItem[] => {
     { path: '/admin/subscriptions', label: t('nav.subscriptions'), icon: CreditCardIcon, hideInSimpleMode: true, featureFlag: flagSubscription },
     { path: '/admin/accounts', label: t('nav.accounts'), icon: GlobeIcon },
     { path: '/admin/test-questions', label: t('nav.testQuestions'), icon: QuestionIcon },
+    { path: '/admin/scheduled-tests', label: t('nav.scheduledTests'), icon: ClockIcon },
     { path: '/admin/plugins', label: t('nav.plugins'), icon: PluginIcon, featureFlag: flagPluginManagement },
     { path: '/admin/announcements', label: t('nav.announcements'), icon: BellIcon },
     { path: '/admin/proxies', label: t('nav.proxies'), icon: ServerIcon },

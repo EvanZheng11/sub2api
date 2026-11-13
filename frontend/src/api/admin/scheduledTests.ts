@@ -24,6 +24,25 @@ export async function listByAccount(accountId: number): Promise<ScheduledTestPla
 }
 
 /**
+ * 按题库题目查询定时测试计划
+ * @param testQuestionId - 题目 ID；省略时返回全部计划（定时测试页的「全部」标签）
+ * @param limit - 可选返回条数上限
+ * @returns 计划列表（含 account_name / question_title 展示字段）
+ */
+export async function listPlans(
+  testQuestionId?: number,
+  limit?: number
+): Promise<ScheduledTestPlan[]> {
+  const params: Record<string, number> = {}
+  if (testQuestionId) params.test_question_id = testQuestionId
+  if (limit) params.limit = limit
+  const { data } = await apiClient.get<ScheduledTestPlan[]>('/admin/scheduled-test-plans', {
+    params: Object.keys(params).length > 0 ? params : undefined
+  })
+  return data ?? []
+}
+
+/**
  * Create a new scheduled test plan
  * @param req - Plan creation request
  * @returns Created plan
@@ -76,6 +95,7 @@ export async function listResults(planId: number, limit?: number): Promise<Sched
 
 export const scheduledTestsAPI = {
   listByAccount,
+  listPlans,
   create,
   update,
   delete: deletePlan,
