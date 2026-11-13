@@ -176,7 +176,7 @@ func (s *AccountTestService) RunScheduledTest(ctx context.Context, plan *Schedul
 	result.Status, result.ResponseText, result.ErrorMessage = input.Status, input.ResponseText, input.ErrorMessage
 	result.LatencyMs, result.FinishedAt, result.Media = input.LatencyMs, input.FinishedAt, capture.media
 	// 上游调用成功不代表结果已完整保存；显式标错，防止空图片或截断文件被误当成功。
-	if capture.incomplete {
+	if capture.incomplete || (question != nil && question.Type == TestQuestionTypeImage && result.Status == TestRecordStatusSuccess && len(result.Media) == 0) {
 		result.Status = TestRecordStatusFailed
 		if result.ErrorMessage != "" {
 			result.ErrorMessage += "\n"

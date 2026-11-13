@@ -180,6 +180,24 @@ func TestScheduledExecutionImageAndFailure(t *testing.T) {
 	require.Contains(t, result.ErrorMessage, "测试题目不存在")
 }
 
+func TestScheduledExecutionGrokRemoteImageIsNotSuccess(t *testing.T) {
+	account := &Account{ID: 13, Name: "grok-test", Platform: PlatformGrok, Type: AccountTypeOAuth, Status: StatusActive,
+		Credentials: map[string]any{"access_token": "grok-test-token", "refresh_token": "grok-test-refresh", "expires_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}}
+	repo := &mockAccountRepoForGemini{accountsByID: map[int64]*Account{account.ID: account}}
+	for _, response := range []string{`{"data":[{"url":"https://example.invalid/result.png?token=private"}]}`, `{"data":[{}]}`} {
+		upstream := &httpUpstreamRecorder{resp: newJSONResponse(200, response)}
+		id := int64(8)
+		svc := &AccountTestService{accountRepo: repo, grokTokenProvider: NewGrokTokenProvider(repo, nil), httpUpstream: upstream,
+			testBilling: &accountTestBillingStub{}, testQuestions: &scheduledQuestionStub{question: &TestQuestion{ID: id, Title: "生图题", Prompt: "画一只鸟", Type: TestQuestionTypeImage}}}
+		result, err := svc.RunScheduledTest(context.Background(), &ScheduledTestPlan{AccountID: account.ID, ModelID: "grok-imagine-image", TestQuestionID: &id})
+		require.NoError(t, err)
+		require.Equal(t, TestRecordStatusFailed, result.Status)
+		require.Empty(t, result.Media)
+		require.Contains(t, result.ErrorMessage, "结果未完整保存")
+		require.NotContains(t, result.ErrorMessage, "private")
+	}
+}
+
 func TestScheduledExecutionTruncatedOutputIsNotSuccess(t *testing.T) {
 	account := reasoningTestOpenAIAccount()
 	upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(
