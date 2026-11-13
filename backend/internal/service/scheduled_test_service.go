@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/robfig/cron/v3"
 )
@@ -12,23 +14,29 @@ var scheduledTestCronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom 
 
 // ScheduledTestService provides CRUD operations for scheduled test plans and results.
 type ScheduledTestService struct {
-	planRepo   ScheduledTestPlanRepository
-	resultRepo ScheduledTestResultRepository
+	planRepo       ScheduledTestPlanRepository
+	resultRepo     ScheduledTestResultRepository
+	accountTestSvc *AccountTestService
 }
 
 // NewScheduledTestService creates a new ScheduledTestService.
 func NewScheduledTestService(
 	planRepo ScheduledTestPlanRepository,
 	resultRepo ScheduledTestResultRepository,
+	accountTestSvc *AccountTestService,
 ) *ScheduledTestService {
 	return &ScheduledTestService{
-		planRepo:   planRepo,
-		resultRepo: resultRepo,
+		planRepo:       planRepo,
+		resultRepo:     resultRepo,
+		accountTestSvc: accountTestSvc,
 	}
 }
 
 // CreatePlan validates the cron expression, computes next_run_at, and persists the plan.
 func (s *ScheduledTestService) CreatePlan(ctx context.Context, plan *ScheduledTestPlan) (*ScheduledTestPlan, error) {
+	if err := s.validatePlan(ctx, plan); err != nil {
+		return nil, err
+	}
 	nextRun, err := computeNextRun(plan.CronExpression, time.Now())
 	if err != nil {
 		return nil, fmt.Errorf("invalid cron expression: %w", err)
@@ -54,6 +62,9 @@ func (s *ScheduledTestService) ListPlansByAccount(ctx context.Context, accountID
 
 // UpdatePlan validates cron and updates the plan.
 func (s *ScheduledTestService) UpdatePlan(ctx context.Context, plan *ScheduledTestPlan) (*ScheduledTestPlan, error) {
+	if err := s.validatePlan(ctx, plan); err != nil {
+		return nil, err
+	}
 	nextRun, err := computeNextRun(plan.CronExpression, time.Now())
 	if err != nil {
 		return nil, fmt.Errorf("invalid cron expression: %w", err)
@@ -90,5 +101,53 @@ func computeNextRun(cronExpr string, from time.Time) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	return sched.Next(from), nil
+	next := sched.Next(from)
+	if next.IsZero() {
+		return time.Time{}, fmt.Errorf("cron 没有可执行的时间")
+	}
+	return next, nil
+}
+
+func (s *ScheduledTestService) ListPlans(ctx context.Context, questionID *int64) ([]*ScheduledTestPlan, error) {
+	return s.planRepo.List(ctx, questionID)
+}
+
+func (s *ScheduledTestService) validatePlan(ctx context.Context, plan *ScheduledTestPlan) error {
+	if plan.AccountID <= 0 || plan.MaxResults < 0 || plan.MaxResults > 1000 {
+		return fmt.Errorf("账号或结果保留数量无效（最多 1000 条）")
+	}
+	plan.ModelID = strings.TrimSpace(plan.ModelID)
+	if len(plan.ModelID) > 100 || strings.ContainsFunc(plan.ModelID, unicode.IsControl) || strings.ContainsAny(plan.ModelID, " \t") {
+		return fmt.Errorf("模型标识无效")
+	}
+	if plan.TestQuestionID != nil && (*plan.TestQuestionID <= 0 || plan.ModelID == "") {
+		return fmt.Errorf("题库计划必须指定有效题目与模型")
+	}
+	if s.accountTestSvc == nil {
+		return fmt.Errorf("账号测试服务不可用")
+	}
+	account, err := s.accountTestSvc.accountRepo.GetByID(ctx, plan.AccountID)
+	if err != nil {
+		return fmt.Errorf("账号不存在: %w", err)
+	}
+	if plan.ModelID != "" && !account.IsModelSupported(plan.ModelID) {
+		return fmt.Errorf("账号不支持此模型")
+	}
+	mode := AccountTestModeDefault
+	if plan.TestQuestionID != nil {
+		question, err := s.accountTestSvc.scheduledQuestion(ctx, *plan.TestQuestionID)
+		if err != nil {
+			return err
+		}
+		if err := validateScheduledQuestionModel(account, plan.ModelID, question); err != nil {
+			return err
+		}
+		mode = scheduledQuestionMode(question)
+	}
+	effort, err := resolveAccountTestReasoningEffort(account, plan.ModelID, mode, plan.ReasoningEffort)
+	if err != nil {
+		return err
+	}
+	plan.ReasoningEffort = effort
+	return accountTestEffortProtocolError(account, plan.ModelID, mode)
 }

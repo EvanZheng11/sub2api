@@ -20,20 +20,46 @@ func NewScheduledTestHandler(scheduledTestSvc *service.ScheduledTestService) *Sc
 }
 
 type createScheduledTestPlanRequest struct {
-	AccountID      int64  `json:"account_id" binding:"required"`
-	ModelID        string `json:"model_id"`
-	CronExpression string `json:"cron_expression" binding:"required"`
-	Enabled        *bool  `json:"enabled"`
-	MaxResults     int    `json:"max_results"`
-	AutoRecover    *bool  `json:"auto_recover"`
+	TestQuestionID  *int64 `json:"test_question_id"`
+	ReasoningEffort string `json:"reasoning_effort"`
+	AccountID       int64  `json:"account_id" binding:"required"`
+	ModelID         string `json:"model_id"`
+	CronExpression  string `json:"cron_expression" binding:"required"`
+	Enabled         *bool  `json:"enabled"`
+	MaxResults      int    `json:"max_results"`
+	AutoRecover     *bool  `json:"auto_recover"`
 }
 
 type updateScheduledTestPlanRequest struct {
-	ModelID        string `json:"model_id"`
-	CronExpression string `json:"cron_expression"`
-	Enabled        *bool  `json:"enabled"`
-	MaxResults     int    `json:"max_results"`
-	AutoRecover    *bool  `json:"auto_recover"`
+	TestQuestionID  *int64  `json:"test_question_id"`
+	ReasoningEffort *string `json:"reasoning_effort"`
+	ModelID         string  `json:"model_id"`
+	CronExpression  string  `json:"cron_expression"`
+	Enabled         *bool   `json:"enabled"`
+	MaxResults      int     `json:"max_results"`
+	AutoRecover     *bool   `json:"auto_recover"`
+}
+
+// List GET /admin/scheduled-test-plans，可按题库 ID 筛选。
+func (h *ScheduledTestHandler) List(c *gin.Context) {
+	var questionID *int64
+	if raw, present := c.GetQuery("test_question_id"); present {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			response.BadRequest(c, "invalid test_question_id")
+			return
+		}
+		questionID = &id
+	}
+	plans, err := h.scheduledTestSvc.ListPlans(c.Request.Context(), questionID)
+	if err != nil {
+		response.InternalError(c, err.Error())
+		return
+	}
+	if plans == nil {
+		plans = []*service.ScheduledTestPlan{}
+	}
+	c.JSON(http.StatusOK, plans)
 }
 
 // ListByAccount GET /admin/accounts/:id/scheduled-test-plans
@@ -61,11 +87,13 @@ func (h *ScheduledTestHandler) Create(c *gin.Context) {
 	}
 
 	plan := &service.ScheduledTestPlan{
-		AccountID:      req.AccountID,
-		ModelID:        req.ModelID,
-		CronExpression: req.CronExpression,
-		Enabled:        true,
-		MaxResults:     req.MaxResults,
+		TestQuestionID:  req.TestQuestionID,
+		ReasoningEffort: req.ReasoningEffort,
+		AccountID:       req.AccountID,
+		ModelID:         req.ModelID,
+		CronExpression:  req.CronExpression,
+		Enabled:         true,
+		MaxResults:      req.MaxResults,
 	}
 	if req.Enabled != nil {
 		plan.Enabled = *req.Enabled
@@ -102,6 +130,16 @@ func (h *ScheduledTestHandler) Update(c *gin.Context) {
 		return
 	}
 
+	if req.TestQuestionID != nil {
+		existing.TestQuestionID = req.TestQuestionID
+	}
+	if req.ReasoningEffort != nil {
+		existing.ReasoningEffort = *req.ReasoningEffort
+	}
+	if req.MaxResults < 0 || req.MaxResults > 1000 {
+		response.BadRequest(c, "invalid max_results")
+		return
+	}
 	if req.ModelID != "" {
 		existing.ModelID = req.ModelID
 	}
