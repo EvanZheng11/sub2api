@@ -183,9 +183,35 @@ describe('admin AccountsView lite account list', () => {
     expect(listAccounts).toHaveBeenCalledWith(
       1,
       20,
-      expect.objectContaining({ lite: '1' }),
+      expect.objectContaining({ lite: '1', status: 'active,rate_limited,temp_unschedulable' }),
       expect.objectContaining({ signal: expect.any(AbortSignal) })
     )
+    wrapper.unmount()
+  })
+
+  it.each([
+    [{ platform: 'openai', status: '' }, 'active,rate_limited,temp_unschedulable'],
+    [{ platform: 'openai', status: 'error' }, 'error'],
+    [{ platform: 'openai', statuses: ['active', 'error'] }, 'active,error'],
+    [{ platform: 'openai', statuses: [] }, '']
+  ])('restores status filter preferences: %j', async (saved, status) => {
+    localStorage.setItem('account-filter-values', JSON.stringify(saved))
+    const wrapper = mountView()
+    await flushPromises()
+    expect(listAccounts).toHaveBeenCalledWith(1, 20, expect.objectContaining({ platform: 'openai', status }), expect.anything())
+    wrapper.unmount()
+  })
+
+  it('persists multiple statuses and an explicit all-status selection', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const filters = wrapper.findComponent({ name: 'AccountTableFilters' })
+    filters.vm.$emit('update:filters', { status: 'active,error' })
+    filters.vm.$emit('change')
+    expect(JSON.parse(localStorage.getItem('account-filter-values')!)).toEqual({ platform: '', statuses: ['active', 'error'] })
+    filters.vm.$emit('update:filters', { status: '' })
+    filters.vm.$emit('change')
+    expect(JSON.parse(localStorage.getItem('account-filter-values')!)).toEqual({ platform: '', statuses: [] })
     wrapper.unmount()
   })
 
