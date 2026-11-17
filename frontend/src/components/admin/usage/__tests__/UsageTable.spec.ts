@@ -165,6 +165,38 @@ describe('admin UsageTable tooltip', () => {
     }
   })
 
+  it('shows per-record cache hit rate in the token cell and tooltip', async () => {
+    const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', input_tokens: 100, cache_read_tokens: 800, cache_creation_tokens: 100 }
+    const wrapper = mount(UsageTable, {
+      props: { data: [row], loading: false, columns: [] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    try {
+      const badge = wrapper.get('[data-testid="cache-hit-rate"]')
+      expect(badge.text()).toBe('80.0%')
+      expect(badge.attributes('title')).toBe('admin.usage.cacheHitRate')
+      await wrapper.find('.group.relative').trigger('mouseenter')
+      await nextTick()
+      const text = wrapper.get('.fixed').text()
+      expect(text).toContain('admin.usage.cacheHitRate')
+      expect(text).toContain('80.0%')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('shows 0% cache hit rate for cache-write-only rows and hides it without cache activity', () => {
+    const writeOnly = { ...baseImageRow, request_id: 'req-write', image_count: 0, billing_mode: 'token', input_tokens: 300, cache_creation_tokens: 100 }
+    const noCache = { ...baseImageRow, request_id: 'req-none', image_count: 0, billing_mode: 'token', input_tokens: 300 }
+    const wrapper = mount(UsageTable, {
+      props: { data: [writeOnly, noCache], loading: false, columns: [] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    expect(wrapper.get('[data-request-id="req-write"] [data-testid="cache-hit-rate"]').text()).toBe('0.0%')
+    expect(wrapper.find('[data-request-id="req-none"] [data-testid="cache-hit-rate"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('shows output TPS in the latency cell using total duration', () => {
     const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', output_tokens: 1000, duration_ms: 20_000, first_token_ms: 10_000 }
     const wrapper = mount(UsageTable, {

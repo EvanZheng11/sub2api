@@ -179,6 +179,7 @@
                   <span v-if="(row.cache_creation_12h_tokens ?? 0) > 0" class="inline-flex items-center rounded px-1 py-px text-[10px] font-medium leading-tight bg-orange-100 text-orange-600 ring-1 ring-inset ring-orange-200 dark:bg-orange-500/20 dark:text-orange-400 dark:ring-orange-500/30">12h</span>
                   <span v-if="row.cache_ttl_overridden" :title="t('usage.cacheTtlOverriddenHint')" class="inline-flex items-center rounded px-1 py-px text-[10px] font-medium leading-tight bg-rose-100 text-rose-600 ring-1 ring-inset ring-rose-200 dark:bg-rose-500/20 dark:text-rose-400 dark:ring-rose-500/30 cursor-help">R</span>
                 </div>
+                <span v-if="formatCacheHitRate(row)" data-testid="cache-hit-rate" :title="t('admin.usage.cacheHitRate')" class="inline-flex items-center rounded px-1 py-px text-[10px] font-medium leading-tight bg-violet-100 text-violet-600 ring-1 ring-inset ring-violet-200 dark:bg-violet-500/20 dark:text-violet-400 dark:ring-violet-500/30 cursor-help">{{ formatCacheHitRate(row) }}</span>
               </div>
               <div v-if="hasImageInputTokens(row)" class="flex items-center gap-2">
                 <div class="inline-flex items-center gap-1">
@@ -394,6 +395,10 @@
             <div v-if="tokenTooltipData && tokenTooltipData.cache_read_tokens > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('admin.usage.cacheReadTokens') }}</span>
               <span class="font-medium text-white">{{ tokenTooltipData.cache_read_tokens.toLocaleString() }}</span>
+            </div>
+            <div v-if="tokenTooltipData && formatCacheHitRate(tokenTooltipData)" class="flex items-center justify-between gap-4">
+              <span class="text-gray-400">{{ t('admin.usage.cacheHitRate') }}</span>
+              <span class="font-medium text-violet-300">{{ formatCacheHitRate(tokenTooltipData) }}</span>
             </div>
           </div>
           <div class="flex items-center justify-between gap-6 border-t border-gray-700 pt-1.5">
@@ -711,6 +716,15 @@ const tooltipData = ref<AdminUsageLog | null>(null)
 const tokenTooltipVisible = ref(false)
 const tokenTooltipPosition = ref({ x: 0, y: 0 })
 const tokenTooltipData = ref<AdminUsageLog | null>(null)
+
+// 与 Token 趋势图口径一致：缓存读取 / (输入 + 缓存读取 + 缓存创建)；无缓存活动时不显示
+const formatCacheHitRate = (row: AdminUsageLog): string | null => {
+  const cacheRead = row.cache_read_tokens || 0
+  const cacheCreation = row.cache_creation_tokens || 0
+  if (cacheRead + cacheCreation <= 0) return null
+  const totalPromptTokens = (row.input_tokens || 0) + cacheRead + cacheCreation
+  return `${((cacheRead / totalPromptTokens) * 100).toFixed(1)}%`
+}
 
 const getRequestTypeLabel = (row: AdminUsageLog): string => {
   const requestType = resolveUsageRequestType(row)
