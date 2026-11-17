@@ -314,6 +314,18 @@ func (r *groupLifecycleTestAccountRepo) ListSchedulableByGroupIDAndPlatforms(ctx
 	return r.load(ctx, platform)
 }
 
+// ListModelAvailabilityCandidates 带分组时对应快照的绑定维度查询，与 ListSchedulableByGroupID 同样用 "" 计数。
+func (r *groupLifecycleTestAccountRepo) ListModelAvailabilityCandidates(ctx context.Context, groupID *int64, platforms []string, _ bool) ([]Account, error) {
+	if groupID != nil {
+		return r.load(ctx, "")
+	}
+	platform := "mixed"
+	if len(platforms) > 0 {
+		platform = platforms[0]
+	}
+	return r.load(ctx, platform)
+}
+
 func (r *groupLifecycleTestAccountRepo) callCount() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
