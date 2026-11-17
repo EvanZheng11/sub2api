@@ -84,6 +84,20 @@ func TestSchedulerSnapshotConfiguredMembership(t *testing.T) {
 								wantReady = append(wantReady, ids[gid]["mixed_on"])
 								wantMembers = append(wantMembers, ids[gid]["mixed_on"])
 							}
+							if scope == "group" {
+								// 分组快照按绑定维度取候选，跨平台账号是否进入由能力矩阵决定（如 Grok→OpenAI、启用 mixed 的 Antigravity）。
+								for _, kind := range []string{"other_platform", "mixed_on", "mixed_off"} {
+									if mixed && kind == "mixed_on" {
+										continue
+									}
+									account, err := repo.GetByID(ctx, ids[gid][kind])
+									require.NoError(t, err)
+									if service.BindingCapabilityAllows(platform, account) {
+										wantReady = append(wantReady, ids[gid][kind])
+										wantMembers = append(wantMembers, ids[gid][kind])
+									}
+								}
+							}
 						}
 						cache := NewSchedulerCache(testRedis(t))
 						svc := service.NewSchedulerSnapshotService(cache, nil, repo, nil, cfg)

@@ -33,6 +33,15 @@ func (r *bindingSchedulingAccountRepo) ListSchedulableByGroupID(_ context.Contex
 	return filtered, nil
 }
 
+// ListModelAvailabilityCandidates 对应调度快照的配置池查询：分组时与 ListSchedulableByGroupID 同样按绑定关系返回并计数，
+// 无分组时按平台过滤（所有账号都视为未分组账号）。
+func (r *bindingSchedulingAccountRepo) ListModelAvailabilityCandidates(ctx context.Context, groupID *int64, platforms []string, _ bool) ([]Account, error) {
+	if groupID != nil {
+		return r.ListSchedulableByGroupID(ctx, *groupID)
+	}
+	return r.ListSchedulableByPlatforms(ctx, platforms)
+}
+
 func (r *bindingSchedulingAccountRepo) ListSchedulableByPlatform(_ context.Context, platform string) ([]Account, error) {
 	filtered := make([]Account, 0, len(r.accounts))
 	for _, acc := range r.accounts {

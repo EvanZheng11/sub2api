@@ -242,7 +242,7 @@ func (s *SchedulerSnapshotService) ListSchedulableAccountsWithDiagnostics(ctx co
 			logger.LegacyPrintf("service.scheduler_snapshot", "[Scheduler] cache read failed: bucket=%s err=%v", bucket.String(), err)
 		} else if hit {
 			if groupID != nil || useMixed {
-				cached = filterAccountsByBindingCapability(cached, platform)
+				cached = retainAccountsByBindingCapability(cached, platform)
 			}
 			return cached, useMixed, nil, nil
 		}
@@ -271,6 +271,17 @@ func (s *SchedulerSnapshotService) readSnapshotAccounts(ctx context.Context, buc
 		return nil, false, err
 	}
 	return derefSchedulableAccounts(cached), true, nil
+}
+
+// retainAccountsByBindingCapability 原地保留平台能力允许的账号；仅用于 readSnapshotAccounts 返回的本次调用独占切片。
+func retainAccountsByBindingCapability(accounts []Account, platform string) []Account {
+	kept := accounts[:0]
+	for i := range accounts {
+		if bindingCapabilityAllows(platform, &accounts[i]) {
+			kept = append(kept, accounts[i])
+		}
+	}
+	return kept
 }
 
 // schedulerFallbackResult 是合并回源的共享结果：accounts 为写入快照的配置池，

@@ -178,6 +178,10 @@ func (m *mockAccountRepoForPlatform) ListSchedulableUngroupedByPlatforms(ctx con
 	return m.ListSchedulableByPlatforms(ctx, platforms)
 }
 func (m *mockAccountRepoForPlatform) ListModelAvailabilityCandidates(ctx context.Context, groupID *int64, platforms []string, includeGrouped bool) ([]Account, error) {
+	// 分组快照的绑定维度查询同样由 groupSchedulableFunc 覆盖。
+	if groupID != nil && m.groupSchedulableFunc != nil {
+		return m.groupSchedulableFunc(ctx, *groupID)
+	}
 	if m.listPlatformFunc != nil {
 		return m.listPlatformFunc(ctx, firstPlatform(platforms))
 	}

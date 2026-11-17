@@ -67,11 +67,11 @@ func (r *batchAccountQueryRepo) ListSchedulableUngroupedByPlatforms(_ context.Co
 }
 
 func (r *batchAccountQueryRepo) ListModelAvailabilityCandidates(_ context.Context, groupID *int64, platforms []string, _ bool) ([]Account, error) {
-	key := batchAccountQueryKey{platform: platforms[0], mixed: len(platforms) > 1}
 	if groupID != nil {
-		key.groupID = *groupID
+		// 分组快照走绑定维度查询，与 ListSchedulableByGroupID 共用同一计数键。
+		return r.runWithPlatform(batchAccountQueryKey{groupID: *groupID}, r.groupBindingPlatforms[*groupID])
 	}
-	return r.run(key)
+	return r.run(batchAccountQueryKey{platform: platforms[0], mixed: len(platforms) > 1})
 }
 
 func (r *batchAccountQueryRepo) ListSchedulableByPlatform(_ context.Context, platform string) ([]Account, error) {
