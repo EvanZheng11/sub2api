@@ -8,6 +8,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestUsageAccountVisibility(t *testing.T) {
+	log := &service.UsageLog{Account: &service.Account{ID: 12, Name: "upstream", Degraded: true, Credentials: map[string]any{"api_key": "private"}}}
+	for _, tc := range []struct {
+		result  any
+		visible bool
+	}{{UserUsageLogForDisplay(log, false), false}, {UserUsageLogForDisplay(log, true), true}, {UsageLogFromServiceAdmin(log), true}} {
+		data, err := json.Marshal(tc.result)
+		require.NoError(t, err)
+		var payload map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(data, &payload))
+		account, present := payload["account"]
+		require.Equal(t, tc.visible, present)
+		if present {
+			require.JSONEq(t, `{"id":12,"name":"upstream","degraded":true}`, string(account))
+		}
+	}
+}
+
 func TestUsageLogFromService_IncludesOpenAIWSMode(t *testing.T) {
 	t.Parallel()
 

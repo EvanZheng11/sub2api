@@ -253,8 +253,9 @@ func (h *UsageHandler) List(c *gin.Context) {
 	}
 
 	out := make([]dto.UsageLog, 0, len(records))
+	showAccount := h.settingService.ShowUserUsageAccount(c.Request.Context())
 	for i := range records {
-		out = append(out, *dto.UsageLogFromService(&records[i]).Localized(c.GetHeader("Accept-Language")))
+		out = append(out, *dto.UserUsageLogForDisplay(&records[i], showAccount).Localized(c.GetHeader("Accept-Language")))
 	}
 	response.Paginated(c, out, result.Total, page, pageSize)
 }
@@ -400,7 +401,7 @@ func (h *UsageHandler) GetByID(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, dto.UsageLogFromService(record).Localized(c.GetHeader("Accept-Language")))
+	response.Success(c, dto.UserUsageLogForDisplay(record, h.settingService.ShowUserUsageAccount(c.Request.Context())).Localized(c.GetHeader("Accept-Language")))
 }
 
 // Stats handles getting usage statistics

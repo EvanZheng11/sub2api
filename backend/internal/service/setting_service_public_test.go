@@ -141,6 +141,26 @@ func TestSettingService_ChannelMonitorShowQuotaFailsClosed(t *testing.T) {
 	}
 }
 
+type usageVisibilityRepo struct{ settingPublicRepoStub }
+
+func (s *usageVisibilityRepo) GetValue(_ context.Context, key string) (string, error) {
+	return s.values[key], s.err
+}
+
+func TestShowUserUsageAccount(t *testing.T) {
+	ctx := context.Background()
+	for _, value := range []string{"", "false", "true"} {
+		repo := &usageVisibilityRepo{settingPublicRepoStub{values: map[string]string{SettingKeyShowUserUsageAccount: value}}}
+		svc := NewSettingService(repo, &config.Config{})
+		public, err := svc.GetPublicSettings(ctx)
+		require.NoError(t, err)
+		require.Equal(t, value == "true", public.ShowUserUsageAccount)
+		require.Equal(t, public.ShowUserUsageAccount, svc.ShowUserUsageAccount(ctx))
+		repo.err = fmt.Errorf("unavailable")
+		require.False(t, svc.ShowUserUsageAccount(ctx))
+	}
+}
+
 func TestSettingService_ChannelMonitorHideUserRankingDefaultsToVisible(t *testing.T) {
 	missing := NewSettingService(&settingPublicRepoStub{values: map[string]string{}}, &config.Config{}).GetChannelMonitorRuntime(context.Background())
 	require.False(t, missing.HideUserRanking)

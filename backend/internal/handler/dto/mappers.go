@@ -679,8 +679,9 @@ func AccountSummaryFromService(a *service.Account) *AccountSummary {
 		return nil
 	}
 	return &AccountSummary{
-		ID:   a.ID,
-		Name: a.Name,
+		Degraded: a.Degraded,
+		ID:       a.ID,
+		Name:     a.Name,
 	}
 }
 
@@ -761,6 +762,14 @@ func UsageLogFromService(l *service.UsageLog) *UsageLog {
 	return &u
 }
 
+func UserUsageLogForDisplay(l *service.UsageLog, showAccount bool) *UsageLog {
+	u := UsageLogFromService(l)
+	if u != nil && showAccount {
+		u.Account = AccountSummaryFromService(l.Account)
+	}
+	return u
+}
+
 // UsageLogFromServiceAdmin converts a service UsageLog to DTO for admin users.
 // It includes minimal Account info (ID, Name only) and IP address.
 func UsageLogFromServiceAdmin(l *service.UsageLog) *AdminUsageLog {
@@ -769,6 +778,7 @@ func UsageLogFromServiceAdmin(l *service.UsageLog) *AdminUsageLog {
 	}
 	usageLog := usageLogFromServiceUser(l)
 	usageLog.UpstreamEndpoint = l.UpstreamEndpoint
+	usageLog.Account = AccountSummaryFromService(l.Account)
 	return &AdminUsageLog{
 		UsageLog:                usageLog,
 		UpstreamModel:           l.UpstreamModel,
@@ -782,7 +792,6 @@ func UsageLogFromServiceAdmin(l *service.UsageLog) *AdminUsageLog {
 		AccountRateMultiplier:   l.AccountRateMultiplier,
 		AccountStatsCost:        l.AccountStatsCost,
 		IPAddress:               l.IPAddress,
-		Account:                 AccountSummaryFromService(l.Account),
 	}
 }
 

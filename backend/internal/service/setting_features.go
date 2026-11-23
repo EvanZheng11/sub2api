@@ -26,6 +26,15 @@ func (s *SettingService) IsRegistrationEnabled(ctx context.Context) bool {
 	return value == "true"
 }
 
+// ShowUserUsageAccount 在设置缺失或读取失败时隐藏普通用户的账号列。
+func (s *SettingService) ShowUserUsageAccount(ctx context.Context) bool {
+	if s == nil || s.settingRepo == nil {
+		return false
+	}
+	value, err := s.settingRepo.GetValue(ctx, SettingKeyShowUserUsageAccount)
+	return err == nil && isTrueSettingValue(value)
+}
+
 // IsEmailVerifyEnabled 检查是否开启邮件验证
 func (s *SettingService) IsEmailVerifyEnabled(ctx context.Context) bool {
 	value, err := s.settingRepo.GetValue(ctx, SettingKeyEmailVerifyEnabled)

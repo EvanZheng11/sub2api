@@ -48,6 +48,14 @@ func (r *usageLogRepository) GetByID(ctx context.Context, id int64) (log *servic
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
+	if err = rows.Close(); err != nil {
+		return nil, err
+	}
+	accounts, err := r.loadAccounts(ctx, []int64{log.AccountID})
+	if err != nil {
+		return nil, err
+	}
+	log.Account = accounts[log.AccountID]
 	return log, nil
 }
 
@@ -398,12 +406,12 @@ func (r *usageLogRepository) loadAccounts(ctx context.Context, ids []int64) (map
 	if len(ids) == 0 {
 		return out, nil
 	}
-	models, err := r.client.Account.Query().Where(dbaccount.IDIn(ids...)).All(ctx)
+	models, err := r.client.Account.Query().Where(dbaccount.IDIn(ids...)).Select(dbaccount.FieldID, dbaccount.FieldName, dbaccount.FieldDegraded).All(ctx)
 	if err != nil {
 		return nil, err
 	}
 	for _, m := range models {
-		out[m.ID] = accountEntityToService(m)
+		out[m.ID] = &service.Account{ID: m.ID, Name: m.Name, Degraded: m.Degraded}
 	}
 	return out, nil
 }

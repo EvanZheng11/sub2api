@@ -596,12 +596,13 @@ type BatchUpdateRedeemCodesRequest struct {
 
 // UsageLog 是普通用户接口使用的 usage log DTO（不包含管理员字段）。
 type UsageLog struct {
-	ID        int64  `json:"id"`
-	UserID    int64  `json:"user_id"`
-	APIKeyID  int64  `json:"api_key_id"`
-	AccountID int64  `json:"account_id"`
-	RequestID string `json:"request_id"`
-	Model     string `json:"model"`
+	Account   *AccountSummary `json:"account,omitempty"`
+	ID        int64           `json:"id"`
+	UserID    int64           `json:"user_id"`
+	APIKeyID  int64           `json:"api_key_id"`
+	AccountID int64           `json:"account_id"`
+	RequestID string          `json:"request_id"`
+	Model     string          `json:"model"`
 	// ServiceTier records the OpenAI service tier used for billing, e.g. "priority" / "flex".
 	ServiceTier *string `json:"service_tier,omitempty"`
 	// ReasoningEffort is the client-requested effort (mapping-hidden, like Model).
@@ -711,9 +712,6 @@ type AdminUsageLog struct {
 
 	// IPAddress 用户请求 IP
 	IPAddress *string `json:"ip_address,omitempty"`
-
-	// Account 最小账号信息（避免泄露敏感字段）
-	Account *AccountSummary `json:"account,omitempty"`
 }
 
 type UsageCleanupFilters struct {
@@ -747,8 +745,9 @@ type UsageCleanupTask struct {
 // AccountSummary is a minimal account info for usage log display.
 // It intentionally excludes sensitive fields like Credentials, Proxy, etc.
 type AccountSummary struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
+	Degraded bool   `json:"degraded"`
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
 }
 
 type Setting struct {
