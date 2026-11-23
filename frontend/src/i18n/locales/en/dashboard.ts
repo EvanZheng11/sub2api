@@ -349,6 +349,7 @@ export default {
     standardCost: 'Standard',
     actualCost: 'Actual',
     accountCost: 'Cost',
+    accountDegraded: 'Degraded',
     userBilled: 'User billed',
     accountBilled: 'Account billed',
     resetNow: 'Now',

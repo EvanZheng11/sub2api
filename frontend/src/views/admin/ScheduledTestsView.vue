@@ -278,6 +278,41 @@
               {{ t('admin.scheduledTestCenter.frequency.invalid') }}
             </p>
           </div>
+
+          <!-- 降智判定：本次新建的全部计划共用同一匹配正文 -->
+          <div class="space-y-2">
+            <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+              <input
+                v-model="degradationEnabled"
+                type="checkbox"
+                data-testid="degradation-enabled"
+                class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+              />
+              {{ t('admin.scheduledTestCenter.degradationEnabled') }}
+            </label>
+            <p class="input-hint max-w-xl">{{ t('admin.scheduledTestCenter.degradationEnabledHint') }}</p>
+            <div v-if="degradationEnabled">
+              <label class="input-label" for="scheduled-test-degradation-text">
+                {{ t('admin.scheduledTestCenter.degradationMatchText') }}
+              </label>
+              <textarea
+                id="scheduled-test-degradation-text"
+                v-model="degradationMatchText"
+                data-testid="degradation-match-text"
+                rows="2"
+                class="input font-mono"
+                :placeholder="t('admin.scheduledTestCenter.degradationMatchTextPlaceholder')"
+              ></textarea>
+              <p class="input-hint">{{ t('admin.scheduledTestCenter.degradationMatchTextHint') }}</p>
+              <p
+                v-if="degradationEnabled && degradationTextMissing"
+                class="text-xs text-red-600 dark:text-red-400"
+                data-testid="degradation-match-text-required"
+              >
+                {{ t('admin.scheduledTestCenter.degradationMatchTextRequired') }}
+              </p>
+            </div>
+          </div>
         </div>
 
         <p v-if="formError" class="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300">
@@ -320,7 +355,7 @@
           <button type="button" class="btn btn-secondary" :disabled="creating" @click="resetCreateForm">
             {{ t('common.cancel') }}
           </button>
-          <button type="button" class="btn btn-primary" :disabled="creating" @click="handleCreate">
+          <button type="button" class="btn btn-primary" :disabled="creating || degradationTextMissing" @click="handleCreate">
             {{ creating ? t('common.submitting') : t('admin.scheduledTestCenter.submit') }}
           </button>
         </div>
@@ -445,6 +480,13 @@
               <span class="font-medium text-gray-700 dark:text-gray-300">{{ plan.model_id }}</span>
               <span v-if="plan.reasoning_effort" class="text-gray-500 dark:text-dark-400">
                 {{ plan.reasoning_effort }}
+              </span>
+              <span
+                v-if="plan.degradation_enabled"
+                class="rounded bg-amber-100 px-1 py-px text-amber-700 dark:bg-amber-500/20 dark:text-amber-300"
+                :title="plan.degradation_match_text || ''"
+              >
+                {{ t('admin.scheduledTestCenter.degradationBadge') }}
               </span>
               <span class="font-mono text-gray-500 dark:text-dark-400">{{ plan.cron_expression }}</span>
               <span v-if="plan.last_run_at" class="text-gray-400 dark:text-dark-500">
@@ -706,6 +748,12 @@ const cronPresets = SCHEDULED_TEST_CRON_PRESETS
 const cronMode = ref<'preset' | 'custom'>('preset')
 const cronPreset = ref(SCHEDULED_TEST_CRON_PRESETS[0].value)
 const cronCustom = ref('')
+// 降智判定：新建时全部行共用开关 + 匹配正文（后端按计划存储）
+const degradationEnabled = ref(false)
+const degradationMatchText = ref('')
+const degradationTextMissing = computed(
+  () => degradationEnabled.value && degradationMatchText.value.trim() === ''
+)
 const cronExpression = computed(() =>
   cronMode.value === 'preset' ? cronPreset.value : cronCustom.value.trim()
 )
@@ -1224,6 +1272,8 @@ function resetCreateForm() {
   cronMode.value = 'preset'
   cronPreset.value = SCHEDULED_TEST_CRON_PRESETS[0].value
   cronCustom.value = ''
+  degradationEnabled.value = false
+  degradationMatchText.value = ''
 }
 
 async function reloadAll() {
@@ -1299,11 +1349,17 @@ async function handleCreate() {
     formError.value = t('admin.scheduledTestCenter.frequency.invalid')
     return
   }
+  if (degradationTextMissing.value) {
+    formError.value = t('admin.scheduledTestCenter.degradationMatchTextRequired')
+    return
+  }
 
   // 冻结提交瞬间的行配置：创建过程中即使表单被改动，也按本次快照逐条创建。
   const frozenRows = snapshotPlanRows(planRows.value)
   const frozenQuestionId = activeQuestionId.value
   const frozenCronExpression = cronExpression.value
+  const frozenDegradationEnabled = degradationEnabled.value
+  const frozenDegradationText = degradationMatchText.value
   const frozenRowIds = planRows.value.map((row) => row.id)
   const { requests, issues } = validatePlanRows(
     frozenRows,
@@ -1347,6 +1403,8 @@ async function handleCreate() {
           enabled: true,
           max_results: DEFAULT_MAX_RESULTS,
           test_question_id: frozenQuestionId,
+          degradation_enabled: frozenDegradationEnabled,
+          degradation_match_text: frozenDegradationEnabled ? frozenDegradationText : '',
           ...(request.reasoningEffort ? { reasoning_effort: request.reasoningEffort } : {})
         })
         success += 1

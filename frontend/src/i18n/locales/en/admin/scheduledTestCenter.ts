@@ -32,6 +32,14 @@ export default {
     reasoningEffortHint:
       'Levels match account testing and all are available; "Default" sends no parameter. Each row\u2019s level applies only to that row\u2019s account and model; the upstream decides whether to accept it and a rejection shows up as a failure when creating or running.',
     selectQuestionFirst: 'Pick a question above first',
+    degradationEnabled: 'Detect degraded output priority',
+    degradationEnabledHint:
+      'When enabled, each successful test whose body exactly matches the match text adds +10 account priority; all rows share this setting.',
+    degradationMatchText: 'Degradation match text',
+    degradationMatchTextPlaceholder: 'Paste the exact degraded response body',
+    degradationMatchTextHint: 'Compared as an exact match, whitespace and newlines included; successful results only.',
+    degradationMatchTextRequired: 'A match text is required when degradation detection is enabled',
+    degradationBadge: 'Degradation',
     submit: 'Create plans',
     createSuccess: 'Created {count} scheduled plans',
     createPartial: 'Created {success} plans, {failed} failed',

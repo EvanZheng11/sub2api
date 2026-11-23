@@ -434,6 +434,19 @@ export async function resetAccountQuota(id: number): Promise<Account> {
 }
 
 /**
+ * 清除账号上的降智标记（定时测试命中降智匹配正文时置位）
+ * 只清标志，不回填 priority。
+ * @param id - Account ID
+ * @returns Updated account
+ */
+export async function clearDegradation(id: number): Promise<Account> {
+  const { data } = await apiClient.post<Account>(
+    `/admin/accounts/${id}/clear-degradation`
+  )
+  return data
+}
+
+/**
  * Get temporary unschedulable status
  * @param id - Account ID
  * @returns Status with detail state if active
@@ -1159,6 +1172,7 @@ export const accountsAPI = {
   clearRateLimit,
   recoverState,
   resetAccountQuota,
+  clearDegradation,
   getTempUnschedulableStatus,
   resetTempUnschedulable,
   setSchedulable,

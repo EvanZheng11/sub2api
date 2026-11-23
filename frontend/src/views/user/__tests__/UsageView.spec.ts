@@ -656,3 +656,31 @@ describe('UsageView subscription feature flag', () => {
     wrapper.unmount()
   })
 })
+
+describe('UsageView 账号列开关', () => {
+  const accountColumn = (wrapper: ReturnType<typeof mountUsageView>) =>
+    wrapper.findComponent(UsageTable).props('columns')
+      .find((column: { key: string }) => column.key === 'account')
+
+  afterEach(() => {
+    appStoreState.cachedPublicSettings = { allow_user_view_error_requests: true }
+  })
+
+  it('show_user_usage_account 默认关闭时不提供账号列', async () => {
+    const wrapper = mountUsageView()
+    await flushPromises()
+
+    expect(accountColumn(wrapper)).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('show_user_usage_account 开启后提供账号列', async () => {
+    appStoreState.cachedPublicSettings = { allow_user_view_error_requests: true, show_user_usage_account: true }
+
+    const wrapper = mountUsageView()
+    await flushPromises()
+
+    expect(accountColumn(wrapper)).toEqual({ key: 'account', label: 'admin.usage.account', sortable: false })
+    wrapper.unmount()
+  })
+})

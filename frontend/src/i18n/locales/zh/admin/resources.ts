@@ -37,7 +37,13 @@ export default {
       maxResultsTooltipExample: '例如填写 100，表示最多保存最近 100 次测试结果；第 101 次结果写入后，最早的一条会被清理。',
       maxResultsTooltipRange: '推荐填写范围：一般可填 20 到 200。只关注近期可用性时可填 20-50；需要回看较长时间的波动趋势时可填 100-200。',
       autoRecover: '自动恢复',
-      autoRecoverHelp: '测试成功后自动恢复异常状态的账号'
+      autoRecoverHelp: '测试成功后自动恢复异常状态的账号',
+      degradationEnabled: '是否判断降智优化优先级',
+      degradationEnabledHelp: '打开后，成功且正文与匹配文本完全一致时，每命中一次账号优先级 +10。',
+      degradationMatchText: '降智匹配正文',
+      degradationMatchTextPlaceholder: '与测试成功正文完全一致的文本',
+      degradationMatchTextHelp: '仅当测试成功且正文与之完全一致（含空白）时才计入降智次数。',
+      degradationMatchTextRequired: '开启降智判定时必须填写匹配正文'
     },
 
     // Proxies Management
