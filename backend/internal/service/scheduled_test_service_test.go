@@ -6,13 +6,16 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
@@ -131,6 +134,14 @@ type scheduledDegradationRepo struct {
 	AccountRepository
 	AccountDegradationRepository
 	degradedIDs []int64
+	errorIDs    []int64
+	accountErr  string
+}
+
+func (r *scheduledDegradationRepo) SetError(_ context.Context, id int64, msg string) error {
+	r.errorIDs = append(r.errorIDs, id)
+	r.accountErr = msg
+	return nil
 }
 
 func (r *scheduledDegradationRepo) DegradeAccountOnce(_ context.Context, id int64) (bool, error) {
@@ -197,6 +208,180 @@ func TestScheduledDegradationRequiresAutomaticSuccessfulExactBody(t *testing.T) 
 				require.Equal(t, []int64{account.ID}, repo.degradedIDs)
 			} else {
 				require.Empty(t, repo.degradedIDs)
+			}
+		})
+	}
+}
+
+func TestScheduledDegradationOnMismatch(t *testing.T) {
+	const completed = "data: {\"type\":\"response.completed\"}\n\n"
+	for _, tc := range []struct {
+		name, text, terminal, failure string
+		manual, degraded, disabled    bool
+		wantDegrade, unauthorized     bool
+	}{
+		{name: "正确答案", text: "21", terminal: completed},
+		{name: "错误答案", text: "29", terminal: completed, wantDegrade: true},
+		{name: "手动执行", text: "29", terminal: completed, manual: true},
+		{name: "跳过已标记", text: "29", terminal: completed, degraded: true},
+		{name: "总开关关闭", text: "29", terminal: completed, disabled: true},
+		{name: "真实401处理分支", unauthorized: true, failure: "API returned 401"},
+		{name: "部分正文后上游出错", text: "29", terminal: "data: {\"type\":\"error\",\"error\":{\"message\":\"upstream failed\"}}\n\n", failure: "upstream failed"},
+		{name: "缺少流结束事件", text: "29", failure: "before response.completed"},
+		{name: "上游明确返回不完整", text: "29", terminal: "data: {\"type\":\"response.incomplete\"}\n\n", failure: "did not complete normally"},
+		{name: "保存正文被截断", text: strings.Repeat("x", maxTestRecordResponseBytes+1), terminal: completed, failure: "结果未完整保存"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stream := "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"thinking\"}\n\n" +
+				fmt.Sprintf("data: {\"type\":\"response.output_text.delta\",\"delta\":%q}\n\n", tc.text) + tc.terminal
+			resp := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body: io.NopCloser(strings.NewReader(stream))}
+			if tc.unauthorized {
+				resp = newJSONResponse(401, `{"error":{"message":"invalid credentials"}}`)
+			}
+			account := reasoningTestOpenAIAccount()
+			account.Degraded = tc.degraded
+			upstream := &httpUpstreamRecorder{resp: resp}
+			svc := reasoningTestService(account, upstream)
+			q := &TestQuestion{ID: 3, Title: "算术", Prompt: "只回答 3×7 的结果", Type: TestQuestionTypeText}
+			svc.testQuestions = &scheduledQuestionStub{question: q}
+			repo := &scheduledDegradationRepo{AccountRepository: svc.accountRepo}
+			svc.accountRepo = repo
+			plan := &ScheduledTestPlan{ID: 1, AccountID: account.ID, ModelID: "gpt-5.4", CronExpression: "* * * * *",
+				TestQuestionID: &q.ID, Enabled: true, MaxResults: 50, DegradationEnabled: !tc.disabled,
+				DegradationMatchText: "21", DegradationOnMismatch: true}
+			plans := &manualPlansStub{plans: map[int64]*ScheduledTestPlan{plan.ID: plan}, locked: map[int64]bool{}}
+			results := &scheduledResultStub{}
+			runner := NewScheduledTestRunnerService(plans, NewScheduledTestService(plans, results, svc), svc, nil, nil)
+			ctx := context.Background()
+			if tc.manual {
+				run, err := runner.RunNow(ctx, plan.ID)
+				require.NoError(t, err)
+				require.Equal(t, "completed", awaitManualRun(t, runner, plan.ID, run.RunID).Status)
+			} else {
+				runner.runOnePlan(ctx, plan)
+			}
+			require.NotNil(t, results.result)
+			require.Equal(t, q.Prompt, gjson.GetBytes(upstream.lastBody, "input.0.content.0.text").String())
+			require.Equal(t, tc.text[:min(len(tc.text), maxTestRecordResponseBytes)], results.result.ResponseText)
+			if tc.failure == "" {
+				require.Equal(t, TestRecordStatusSuccess, results.result.Status)
+			} else {
+				require.Equal(t, TestRecordStatusFailed, results.result.Status)
+				require.Contains(t, results.result.ErrorMessage, tc.failure)
+			}
+			if tc.wantDegrade {
+				require.Equal(t, []int64{account.ID}, repo.degradedIDs)
+			} else {
+				require.Empty(t, repo.degradedIDs)
+			}
+			if tc.unauthorized {
+				require.Equal(t, []int64{account.ID}, repo.errorIDs)
+				require.Contains(t, repo.accountErr, "Authentication failed (401)")
+			} else {
+				require.Empty(t, repo.errorIDs)
+			}
+		})
+	}
+}
+
+func TestScheduledMismatchRequiresCompleteProtocolAnswer(t *testing.T) {
+	svc := &AccountTestService{}
+	claudeText := "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"29\"}}\n\n"
+	geminiText := "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"29\"}]}}]}\n\n"
+	chatText := "data: {\"choices\":[{\"delta\":{\"content\":\"29\"}}]}\n\n"
+	for _, tc := range []struct {
+		name, input, failure string
+		process              func(*gin.Context, io.Reader) error
+	}{
+		{"Claude提前结束", claudeText, "before message_stop", svc.processClaudeStream},
+		{"Claude正常结束", claudeText + "data: {\"type\":\"message_stop\"}\n\n", "", svc.processClaudeStream},
+		{"Claude达到上限", claudeText + "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}\n\n", "truncated", svc.processClaudeStream},
+		{"自适应Claude达到上限", claudeText + "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}\n\n", "truncated", svc.processCNProviderAdaptiveAnthropicStream},
+		{"Gemini提前结束", geminiText, "before finishReason", svc.processGeminiStream},
+		{"Gemini正常结束", geminiText + "data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\n", "", svc.processGeminiStream},
+		{"Gemini达到上限", geminiText + "data: {\"candidates\":[{\"finishReason\":\"MAX_TOKENS\"}]}\n\n", "did not complete normally", svc.processGeminiStream},
+		{"Chat提前结束", chatText + "data: [DONE]\n\n", "before finish_reason", svc.processOpenAIChatCompletionsStream},
+		{"Chat正常结束", chatText + "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", "", svc.processOpenAIChatCompletionsStream},
+		{"Chat达到上限", chatText + "data: {\"choices\":[{\"finish_reason\":\"length\"}]}\n\n", "did not complete normally", svc.processOpenAIChatCompletionsStream},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest("POST", "/internal/scheduled-test", nil)
+			c.Set(accountTestBackgroundKey, true)
+			capture := &scheduledTestCapture{recorder: newAccountTestRecorder(TestRecordInput{}, time.Now()), requireCompleteAnswer: true}
+			c.Set(scheduledTestCaptureKey, capture)
+			err := tc.process(c, strings.NewReader(tc.input))
+			result, _ := capture.recorder.finish(time.Now())
+			require.Equal(t, "29", result.ResponseText)
+			if tc.failure != "" {
+				require.ErrorContains(t, err, tc.failure)
+				require.Equal(t, TestRecordStatusFailed, result.Status)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, TestRecordStatusSuccess, result.Status)
+			}
+		})
+	}
+}
+
+func TestScheduledMismatchComparesAdaptiveAnswersSeparately(t *testing.T) {
+	for _, tc := range []struct {
+		name, last string
+		want       bool
+	}{
+		{"全答对", "21", false},
+		{"一个答错", "29", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			account := adaptiveCNAccountTestAccount(301, PlatformDeepseek)
+			replaceText := func(resp *http.Response, old, replacement string) *http.Response {
+				defer resp.Body.Close()
+				body, err := io.ReadAll(resp.Body)
+				require.NoError(t, err)
+				copy := *resp
+				copy.Body = io.NopCloser(strings.NewReader(strings.ReplaceAll(string(body), old, replacement)))
+				return &copy
+			}
+			svc, upstream := adaptiveCNAccountTestService(account,
+				replaceText(adaptiveCNChatTestResponse(), "chat ok", "21"),
+				replaceText(adaptiveCNAnthropicTestResponse(), "anthropic ok", "21"),
+				replaceText(adaptiveCNResponsesTestResponse(), "responses ok", tc.last))
+			result, err := svc.RunScheduledTest(context.Background(), &ScheduledTestPlan{
+				AccountID: account.ID, ModelID: "deepseek-flash",
+				DegradationEnabled: true, DegradationOnMismatch: true, DegradationMatchText: "21",
+			})
+			require.NoError(t, err)
+			require.Equal(t, TestRecordStatusSuccess, result.Status, result.ErrorMessage)
+			require.Len(t, upstream.requests, 3)
+			require.Equal(t, "2121"+tc.last, result.ResponseText)
+			require.Equal(t, tc.want, result.answerMismatch)
+		})
+	}
+}
+
+func TestScheduledMismatchBedrockUsesCompleteAnswer(t *testing.T) {
+	for _, stop := range []string{"end_turn", "max_tokens"} {
+		t.Run(stop, func(t *testing.T) {
+			account := reasoningTestClaudeAccount()
+			account.Type = AccountTypeBedrock
+			account.Credentials["auth_mode"] = "apikey"
+			account.Credentials["aws_region"] = "us-east-1"
+			upstream := &httpUpstreamRecorder{resp: newJSONResponse(200, fmt.Sprintf(
+				`{"stop_reason":%q,"content":[{"type":"thinking","thinking":"29"},{"type":"text","text":"2"},{"type":"text","text":"1"}]}`, stop))}
+			svc := reasoningTestService(account, upstream)
+			result, err := svc.RunScheduledTest(context.Background(), &ScheduledTestPlan{
+				AccountID: account.ID, ModelID: "claude-sonnet-4-6",
+				DegradationEnabled: true, DegradationOnMismatch: true, DegradationMatchText: "21",
+			})
+			require.NoError(t, err)
+			require.False(t, result.answerMismatch)
+			if stop == "max_tokens" {
+				require.Equal(t, TestRecordStatusFailed, result.Status)
+				require.Contains(t, result.ErrorMessage, "truncated")
+			} else {
+				require.Equal(t, TestRecordStatusSuccess, result.Status, result.ErrorMessage)
+				require.Equal(t, "21", result.ResponseText)
 			}
 		})
 	}

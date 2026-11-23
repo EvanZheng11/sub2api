@@ -123,7 +123,8 @@ func TestExtractContentFromSSEResponse_ExtractsTextAndInlineImages(t *testing.T)
 	t.Parallel()
 
 	sse := "data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Here is your image\"},{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"iVBORw0KGgo=\"}}]}}]}}\n\n"
-	text, images := extractContentFromSSEResponse([]byte(sse))
+	text, images, err := extractContentFromSSEResponse([]byte(sse), false)
+	require.NoError(t, err)
 	require.Equal(t, "Here is your image", text)
 	require.Len(t, images, 1)
 	require.Equal(t, "image/png", images[0].MimeType)
@@ -137,6 +138,17 @@ func TestAntigravityShouldUseGeminiTestBuilder_UsesMappedModel(t *testing.T) {
 	require.True(t, shouldUseAntigravityGeminiTestRequest("gemini-3.1-pro", "gemini-pro-agent"))
 	require.False(t, shouldUseAntigravityGeminiTestRequest("gemini-alias", "claude-sonnet-4-6"))
 	require.False(t, shouldUseAntigravityGeminiTestRequest("claude-sonnet-4-6", "claude-sonnet-4-6"))
+}
+
+func TestExtractAntigravityCompleteScheduledAnswer(t *testing.T) {
+	const partial = "data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"思考\",\"thought\":true},{\"text\":\"29\"}]}}]}}\n\n"
+	_, _, err := extractContentFromSSEResponse([]byte(partial), true)
+	require.ErrorContains(t, err, "before finishReason")
+	_, _, err = extractContentFromSSEResponse([]byte(partial+"data: {\"candidates\":[{\"finishReason\":\"MAX_TOKENS\"}]}\n\n"), true)
+	require.ErrorContains(t, err, "did not complete normally")
+	text, _, err := extractContentFromSSEResponse([]byte(partial+"data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\n"), true)
+	require.NoError(t, err)
+	require.Equal(t, "29", text)
 }
 
 // Every other platform's connection test sends the admin's prompt (default "hi") and lets the

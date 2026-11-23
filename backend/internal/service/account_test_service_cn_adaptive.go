@@ -45,13 +45,21 @@ func (s *AccountTestService) testCNProviderAdaptiveConnection(c *gin.Context, ac
 		return err
 	}
 
+	// 历史正文仍合并显示，错答判断按端点保留正文边界。
+	capture := scheduledTestAnswerCapture(c)
 	if account.providerSupportsProtocol(APIProtocolAnthropic) {
+		if capture != nil {
+			capture.answerEnds = append(capture.answerEnds, capture.recorder.text.Len())
+		}
 		if err := s.testCNProviderAdaptiveAnthropicConnection(c, account, testModelID, authToken, prompt, effort...); err != nil {
 			return err
 		}
 	}
 
 	if account.SupportsNativeCNResponses() {
+		if capture != nil {
+			capture.answerEnds = append(capture.answerEnds, capture.recorder.text.Len())
+		}
 		if err := s.testCNProviderAdaptiveResponsesConnection(c, account, testModelID, authToken, prompt, effort...); err != nil {
 			return err
 		}
@@ -134,6 +142,9 @@ func (s *AccountTestService) processCNProviderAdaptiveAnthropicStream(c *gin.Con
 		}
 		jsonStr := sseDataPrefix.ReplaceAllString(line, "")
 		if jsonStr == "[DONE]" {
+			if scheduledTestRequiresCompleteAnswer(c) {
+				return s.sendErrorAndEnd(c, "Adaptive Anthropic stream ended before message_stop")
+			}
 			return nil
 		}
 
@@ -148,6 +159,10 @@ func (s *AccountTestService) processCNProviderAdaptiveAnthropicStream(c *gin.Con
 			}
 		case "message_stop":
 			return nil
+		case "message_delta":
+			if scheduledTestRequiresCompleteAnswer(c) && claudeTestStreamResponseTruncated(data) {
+				return s.sendErrorAndEnd(c, "Adaptive Anthropic response was truncated")
+			}
 		case "error":
 			errorMsg := "Unknown error"
 			if errData, ok := data["error"].(map[string]any); ok {

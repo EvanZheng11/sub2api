@@ -19,12 +19,38 @@ const scheduledTestCaptureKey = "scheduled_test_capture"
 const maxScheduledTestMediaTotalBytes = 16 << 20
 
 type scheduledTestCapture struct {
-	recorder   *accountTestRecorder
-	media      []ScheduledTestMedia
-	mediaBytes int
-	model      string
-	account    *Account
-	incomplete bool
+	recorder              *accountTestRecorder
+	media                 []ScheduledTestMedia
+	mediaBytes            int
+	model                 string
+	account               *Account
+	incomplete            bool
+	requireCompleteAnswer bool
+	answerEnds            []int
+}
+
+func scheduledTestAnswerCapture(c *gin.Context) *scheduledTestCapture {
+	value, _ := c.Get(scheduledTestCaptureKey)
+	capture, _ := value.(*scheduledTestCapture)
+	if capture != nil && capture.requireCompleteAnswer {
+		return capture
+	}
+	return nil
+}
+
+func scheduledTestRequiresCompleteAnswer(c *gin.Context) bool {
+	return scheduledTestAnswerCapture(c) != nil
+}
+
+func (r *scheduledTestCapture) answerMismatch(text, expected string) bool {
+	start := 0
+	for _, end := range r.answerEnds {
+		if text[start:end] != expected {
+			return true
+		}
+		start = end
+	}
+	return text[start:] != expected
 }
 
 func (r *scheduledTestCapture) capture(event TestEvent) {
@@ -164,7 +190,11 @@ func (s *AccountTestService) RunScheduledTest(ctx context.Context, plan *Schedul
 		return finishError(err)
 	}
 	result.ReasoningEffort = effort
-	capture := &scheduledTestCapture{recorder: newAccountTestRecorder(TestRecordInput{}, started), media: []ScheduledTestMedia{}, account: account}
+	capture := &scheduledTestCapture{
+		recorder: newAccountTestRecorder(TestRecordInput{}, started),
+		media:    []ScheduledTestMedia{}, account: account,
+		requireCompleteAnswer: plan.DegradationEnabled && plan.DegradationOnMismatch,
+	}
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest("POST", "/internal/scheduled-test", nil).WithContext(ctx)
 	c.Set(accountTestBackgroundKey, true)
@@ -183,6 +213,9 @@ func (s *AccountTestService) RunScheduledTest(ctx context.Context, plan *Schedul
 			result.ErrorMessage += "\n"
 		}
 		result.ErrorMessage += "结果未完整保存：正文超过 64 KiB，或媒体不是支持的内联格式/超过存储限制；仅保留可安全保存的部分。"
+	}
+	if capture.requireCompleteAnswer && result.Status == TestRecordStatusSuccess {
+		result.answerMismatch = capture.answerMismatch(result.ResponseText, plan.DegradationMatchText)
 	}
 	// 保留计划选择的模型标识供过滤；仅旧空模型探测记录实际默认模型。
 	if result.ModelID == "" && capture.model != "" {
