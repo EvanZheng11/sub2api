@@ -118,16 +118,43 @@
               </p>
             </div>
           </div>
-          <div v-if="newPlan.degradation_enabled" class="sm:col-span-2">
-            <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
-              {{ t('admin.scheduledTests.degradationMatchText') }}
-            </label>
-            <Input
-              v-model="newPlan.degradation_match_text"
-              data-testid="new-plan-degradation-match-text"
-              :placeholder="t('admin.scheduledTests.degradationMatchTextPlaceholder')"
-              :hint="t('admin.scheduledTests.degradationMatchTextHelp')"
-            />
+          <div v-if="newPlan.degradation_enabled" class="sm:col-span-2 space-y-2">
+            <div class="flex flex-wrap items-center gap-4">
+              <span class="text-xs font-medium text-gray-600 dark:text-gray-400">
+                {{ t('admin.scheduledTests.degradationMode') }}
+              </span>
+              <label class="flex items-center gap-1.5 text-sm text-gray-700 dark:text-gray-300">
+                <input
+                  type="radio"
+                  data-testid="new-plan-degradation-mode-match"
+                  :checked="!newPlan.degradation_on_mismatch"
+                  class="h-4 w-4 border-gray-300 text-primary-600 focus:ring-primary-500"
+                  @change="newPlan.degradation_on_mismatch = false"
+                />
+                {{ t('admin.scheduledTests.degradationModeMatch') }}
+              </label>
+              <label class="flex items-center gap-1.5 text-sm text-gray-700 dark:text-gray-300">
+                <input
+                  type="radio"
+                  data-testid="new-plan-degradation-mode-mismatch"
+                  :checked="newPlan.degradation_on_mismatch"
+                  class="h-4 w-4 border-gray-300 text-primary-600 focus:ring-primary-500"
+                  @change="newPlan.degradation_on_mismatch = true"
+                />
+                {{ t('admin.scheduledTests.degradationModeMismatch') }}
+              </label>
+            </div>
+            <div>
+              <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
+                {{ t('admin.scheduledTests.degradationMatchText') }}
+              </label>
+              <Input
+                v-model="newPlan.degradation_match_text"
+                data-testid="new-plan-degradation-match-text"
+                :placeholder="t('admin.scheduledTests.degradationMatchTextPlaceholder')"
+                :hint="degradationModeHint(newPlan)"
+              />
+            </div>
           </div>
         </div>
         <div class="mt-3 flex justify-end gap-2">
@@ -350,16 +377,43 @@
                   </p>
                 </div>
               </div>
-              <div v-if="editForm.degradation_enabled" class="sm:col-span-2">
-                <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
-                  {{ t('admin.scheduledTests.degradationMatchText') }}
-                </label>
-                <Input
-                  v-model="editForm.degradation_match_text"
-                  data-testid="edit-plan-degradation-match-text"
-                  :placeholder="t('admin.scheduledTests.degradationMatchTextPlaceholder')"
-                  :hint="t('admin.scheduledTests.degradationMatchTextHelp')"
-                />
+              <div v-if="editForm.degradation_enabled" class="sm:col-span-2 space-y-2">
+                <div class="flex flex-wrap items-center gap-4">
+                  <span class="text-xs font-medium text-gray-600 dark:text-gray-400">
+                    {{ t('admin.scheduledTests.degradationMode') }}
+                  </span>
+                  <label class="flex items-center gap-1.5 text-sm text-gray-700 dark:text-gray-300">
+                    <input
+                      type="radio"
+                      data-testid="edit-plan-degradation-mode-match"
+                      :checked="!editForm.degradation_on_mismatch"
+                      class="h-4 w-4 border-gray-300 text-primary-600 focus:ring-primary-500"
+                      @change="editForm.degradation_on_mismatch = false"
+                    />
+                    {{ t('admin.scheduledTests.degradationModeMatch') }}
+                  </label>
+                  <label class="flex items-center gap-1.5 text-sm text-gray-700 dark:text-gray-300">
+                    <input
+                      type="radio"
+                      data-testid="edit-plan-degradation-mode-mismatch"
+                      :checked="editForm.degradation_on_mismatch"
+                      class="h-4 w-4 border-gray-300 text-primary-600 focus:ring-primary-500"
+                      @change="editForm.degradation_on_mismatch = true"
+                    />
+                    {{ t('admin.scheduledTests.degradationModeMismatch') }}
+                  </label>
+                </div>
+                <div>
+                  <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
+                    {{ t('admin.scheduledTests.degradationMatchText') }}
+                  </label>
+                  <Input
+                    v-model="editForm.degradation_match_text"
+                    data-testid="edit-plan-degradation-match-text"
+                    :placeholder="t('admin.scheduledTests.degradationMatchTextPlaceholder')"
+                    :hint="degradationModeHint(editForm)"
+                  />
+                </div>
               </div>
             </div>
             <div class="mt-3 flex justify-end gap-2">
@@ -561,7 +615,8 @@ const editForm = reactive({
   enabled: true,
   auto_recover: false,
   degradation_enabled: false,
-  degradation_match_text: '' as string
+  degradation_match_text: '' as string,
+  degradation_on_mismatch: false
 })
 
 const newPlan = reactive({
@@ -571,12 +626,19 @@ const newPlan = reactive({
   enabled: true,
   auto_recover: false,
   degradation_enabled: false,
-  degradation_match_text: '' as string
+  degradation_match_text: '' as string,
+  degradation_on_mismatch: false
 })
 
 // 开启降智判定时匹配正文必填（后端同样拒绝空匹配正文）
 const isDegradationReady = (form: { degradation_enabled: boolean; degradation_match_text: string }) =>
   !form.degradation_enabled || form.degradation_match_text.trim() !== ''
+
+// 匹配正文的含义随模式变化：相同模式是降智回复原样，不同模式是正确答案。
+const degradationModeHint = (form: { degradation_on_mismatch: boolean }) =>
+  form.degradation_on_mismatch
+    ? t('admin.scheduledTests.degradationMatchTextHelpMismatch')
+    : t('admin.scheduledTests.degradationMatchTextHelp')
 
 const resetNewPlan = () => {
   newPlan.model_id = ''
@@ -586,6 +648,7 @@ const resetNewPlan = () => {
   newPlan.auto_recover = false
   newPlan.degradation_enabled = false
   newPlan.degradation_match_text = ''
+  newPlan.degradation_on_mismatch = false
 }
 
 // Load plans when dialog opens
@@ -630,7 +693,8 @@ const handleCreate = async () => {
       max_results: maxResults,
       auto_recover: newPlan.auto_recover,
       degradation_enabled: newPlan.degradation_enabled,
-      degradation_match_text: newPlan.degradation_enabled ? newPlan.degradation_match_text : ''
+      degradation_match_text: newPlan.degradation_enabled ? newPlan.degradation_match_text : '',
+      degradation_on_mismatch: newPlan.degradation_on_mismatch
     })
     appStore.showSuccess(t('admin.scheduledTests.createSuccess'))
     showAddForm.value = false
@@ -665,6 +729,7 @@ const startEdit = (plan: ScheduledTestPlan) => {
   editForm.auto_recover = plan.auto_recover
   editForm.degradation_enabled = plan.degradation_enabled ?? false
   editForm.degradation_match_text = plan.degradation_match_text ?? ''
+  editForm.degradation_on_mismatch = plan.degradation_on_mismatch ?? false
 }
 
 const cancelEdit = () => {
@@ -682,7 +747,8 @@ const handleEdit = async () => {
       enabled: editForm.enabled,
       auto_recover: editForm.auto_recover,
       degradation_enabled: editForm.degradation_enabled,
-      degradation_match_text: editForm.degradation_enabled ? editForm.degradation_match_text : ''
+      degradation_match_text: editForm.degradation_enabled ? editForm.degradation_match_text : '',
+      degradation_on_mismatch: editForm.degradation_on_mismatch
     })
     const index = plans.value.findIndex((p) => p.id === editingPlanId.value)
     if (index !== -1) {

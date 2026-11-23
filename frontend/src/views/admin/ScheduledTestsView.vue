@@ -291,26 +291,59 @@
               {{ t('admin.scheduledTestCenter.degradationEnabled') }}
             </label>
             <p class="input-hint max-w-xl">{{ t('admin.scheduledTestCenter.degradationEnabledHint') }}</p>
-            <div v-if="degradationEnabled">
-              <label class="input-label" for="scheduled-test-degradation-text">
-                {{ t('admin.scheduledTestCenter.degradationMatchText') }}
-              </label>
-              <textarea
-                id="scheduled-test-degradation-text"
-                v-model="degradationMatchText"
-                data-testid="degradation-match-text"
-                rows="2"
-                class="input font-mono"
-                :placeholder="t('admin.scheduledTestCenter.degradationMatchTextPlaceholder')"
-              ></textarea>
-              <p class="input-hint">{{ t('admin.scheduledTestCenter.degradationMatchTextHint') }}</p>
-              <p
-                v-if="degradationEnabled && degradationTextMissing"
-                class="text-xs text-red-600 dark:text-red-400"
-                data-testid="degradation-match-text-required"
-              >
-                {{ t('admin.scheduledTestCenter.degradationMatchTextRequired') }}
-              </p>
+            <div v-if="degradationEnabled" class="space-y-2">
+              <div class="flex flex-wrap items-center gap-4">
+                <span class="text-sm text-gray-700 dark:text-gray-300">
+                  {{ t('admin.scheduledTestCenter.degradationMode') }}
+                </span>
+                <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                  <input
+                    type="radio"
+                    data-testid="degradation-mode-match"
+                    :checked="!degradationOnMismatch"
+                    class="h-4 w-4 border-gray-300 text-primary-600 focus:ring-primary-500"
+                    @change="degradationOnMismatch = false"
+                  />
+                  {{ t('admin.scheduledTestCenter.degradationModeMatch') }}
+                </label>
+                <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                  <input
+                    type="radio"
+                    data-testid="degradation-mode-mismatch"
+                    :checked="degradationOnMismatch"
+                    class="h-4 w-4 border-gray-300 text-primary-600 focus:ring-primary-500"
+                    @change="degradationOnMismatch = true"
+                  />
+                  {{ t('admin.scheduledTestCenter.degradationModeMismatch') }}
+                </label>
+              </div>
+              <div>
+                <label class="input-label" for="scheduled-test-degradation-text">
+                  {{ t('admin.scheduledTestCenter.degradationMatchText') }}
+                </label>
+                <textarea
+                  id="scheduled-test-degradation-text"
+                  v-model="degradationMatchText"
+                  data-testid="degradation-match-text"
+                  rows="2"
+                  class="input font-mono"
+                  :placeholder="t('admin.scheduledTestCenter.degradationMatchTextPlaceholder')"
+                ></textarea>
+                <p class="input-hint">
+                  {{
+                    degradationOnMismatch
+                      ? t('admin.scheduledTestCenter.degradationMatchTextHintMismatch')
+                      : t('admin.scheduledTestCenter.degradationMatchTextHint')
+                  }}
+                </p>
+                <p
+                  v-if="degradationEnabled && degradationTextMissing"
+                  class="text-xs text-red-600 dark:text-red-400"
+                  data-testid="degradation-match-text-required"
+                >
+                  {{ t('admin.scheduledTestCenter.degradationMatchTextRequired') }}
+                </p>
+              </div>
             </div>
           </div>
         </div>
@@ -486,7 +519,11 @@
                 class="rounded bg-amber-100 px-1 py-px text-amber-700 dark:bg-amber-500/20 dark:text-amber-300"
                 :title="plan.degradation_match_text || ''"
               >
-                {{ t('admin.scheduledTestCenter.degradationBadge') }}
+                {{
+                  plan.degradation_on_mismatch
+                    ? t('admin.scheduledTestCenter.degradationBadgeMismatch')
+                    : t('admin.scheduledTestCenter.degradationBadge')
+                }}
               </span>
               <span class="font-mono text-gray-500 dark:text-dark-400">{{ plan.cron_expression }}</span>
               <span v-if="plan.last_run_at" class="text-gray-400 dark:text-dark-500">
@@ -751,6 +788,8 @@ const cronCustom = ref('')
 // 降智判定：新建时全部行共用开关 + 匹配正文（后端按计划存储）
 const degradationEnabled = ref(false)
 const degradationMatchText = ref('')
+// 判定模式：false = 与匹配正文相同则降智（旧行为），true = 不同则降智（用正确答案判定）
+const degradationOnMismatch = ref(false)
 const degradationTextMissing = computed(
   () => degradationEnabled.value && degradationMatchText.value.trim() === ''
 )
@@ -1274,6 +1313,7 @@ function resetCreateForm() {
   cronCustom.value = ''
   degradationEnabled.value = false
   degradationMatchText.value = ''
+  degradationOnMismatch.value = false
 }
 
 async function reloadAll() {
@@ -1360,6 +1400,7 @@ async function handleCreate() {
   const frozenCronExpression = cronExpression.value
   const frozenDegradationEnabled = degradationEnabled.value
   const frozenDegradationText = degradationMatchText.value
+  const frozenDegradationOnMismatch = degradationOnMismatch.value
   const frozenRowIds = planRows.value.map((row) => row.id)
   const { requests, issues } = validatePlanRows(
     frozenRows,
@@ -1405,6 +1446,7 @@ async function handleCreate() {
           test_question_id: frozenQuestionId,
           degradation_enabled: frozenDegradationEnabled,
           degradation_match_text: frozenDegradationEnabled ? frozenDegradationText : '',
+          degradation_on_mismatch: frozenDegradationOnMismatch,
           ...(request.reasoningEffort ? { reasoning_effort: request.reasoningEffort } : {})
         })
         success += 1

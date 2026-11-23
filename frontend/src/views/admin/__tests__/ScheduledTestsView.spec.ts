@@ -405,7 +405,31 @@ describe('定时测试页 - 建计划请求', () => {
     expect(createPlan).toHaveBeenCalledTimes(1)
     expect(createPlan.mock.calls[0][0]).toEqual(expect.objectContaining({
       degradation_enabled: true,
-      degradation_match_text: '降智回复'
+      degradation_match_text: '降智回复',
+      degradation_on_mismatch: false
+    }))
+  })
+
+  it('降智判定选「不同则降智」时提交 degradation_on_mismatch=true', async () => {
+    const wrapper = await mountWithQuestion()
+    await openForm(wrapper)
+    await fillRow(wrapper, 0, 10, 'gpt-5.4')
+
+    await wrapper.find('[data-testid="degradation-enabled"]').setValue(true)
+    await settle()
+    // 默认是「相同则降智」
+    expect((wrapper.get('[data-testid="degradation-mode-match"]').element as HTMLInputElement).checked).toBe(true)
+
+    await wrapper.find('[data-testid="degradation-mode-mismatch"]').setValue(true)
+    await wrapper.find('[data-testid="degradation-match-text"]').setValue('正确答案')
+    await settle()
+    await submit(wrapper)
+
+    expect(createPlan).toHaveBeenCalledTimes(1)
+    expect(createPlan.mock.calls[0][0]).toEqual(expect.objectContaining({
+      degradation_enabled: true,
+      degradation_match_text: '正确答案',
+      degradation_on_mismatch: true
     }))
   })
 

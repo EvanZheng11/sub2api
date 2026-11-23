@@ -39,10 +39,14 @@ export default {
       autoRecover: 'Auto Recover',
       autoRecoverHelp: 'Automatically recover account from error/rate-limited state on successful test',
       degradationEnabled: 'Detect degraded output priority',
-      degradationEnabledHelp: 'When enabled, each successful test whose body exactly matches the match text adds +10 account priority.',
-      degradationMatchText: 'Degradation match text',
+      degradationEnabledHelp: 'When enabled, each successful result whose body satisfies the selected match mode adds +10 account priority.',
+      degradationMode: 'Match mode',
+      degradationModeMatch: 'Degraded when equal',
+      degradationModeMismatch: 'Degraded when different (unexpected answer)',
+      degradationMatchText: 'Match text',
       degradationMatchTextPlaceholder: 'Text exactly equal to the successful response body',
       degradationMatchTextHelp: 'Only successful tests whose body matches exactly (including whitespace) count as degraded.',
+      degradationMatchTextHelpMismatch: 'Enter the expected correct answer; a successful test whose body is not exactly equal (including whitespace) counts as degraded.',
       degradationMatchTextRequired: 'A match text is required when degradation detection is enabled'
     },
 

@@ -39,10 +39,14 @@ export default {
       autoRecover: '自动恢复',
       autoRecoverHelp: '测试成功后自动恢复异常状态的账号',
       degradationEnabled: '是否判断降智优化优先级',
-      degradationEnabledHelp: '打开后，成功且正文与匹配文本完全一致时，每命中一次账号优先级 +10。',
-      degradationMatchText: '降智匹配正文',
+      degradationEnabledHelp: '打开后，成功结果的正文满足所选的匹配模式时，每命中一次账号优先级 +10。',
+      degradationMode: '判定模式',
+      degradationModeMatch: '相同则降智',
+      degradationModeMismatch: '不同则降智（不符预期答案）',
+      degradationMatchText: '匹配正文',
       degradationMatchTextPlaceholder: '与测试成功正文完全一致的文本',
       degradationMatchTextHelp: '仅当测试成功且正文与之完全一致（含空白）时才计入降智次数。',
+      degradationMatchTextHelpMismatch: '请填写该题的正确答案；测试成功但正文与之不完全一致（含空白）时才计入降智次数。',
       degradationMatchTextRequired: '开启降智判定时必须填写匹配正文'
     },
 

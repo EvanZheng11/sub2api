@@ -2547,9 +2547,10 @@ export interface ScheduledTestPlan {
   // 定时测试页（按题库题目运行）新增字段：旧计划可能没有，读取时按可选处理。
   test_question_id?: number | null
   reasoning_effort?: string
-  // 降智判定：正文与匹配文本完全一致时把账号标记为降智
+  // 降智判定：degradation_on_mismatch=false 时正文与匹配文本相同才算降智，true 时不同才算降智
   degradation_enabled?: boolean
   degradation_match_text?: string
+  degradation_on_mismatch?: boolean
   // 列表接口补充的展示字段。
   account_name?: string
   question_title?: string
@@ -2612,6 +2613,7 @@ export interface CreateScheduledTestPlanRequest {
   reasoning_effort?: string
   degradation_enabled?: boolean
   degradation_match_text?: string
+  degradation_on_mismatch?: boolean
 }
 
 export interface UpdateScheduledTestPlanRequest {
@@ -2624,6 +2626,7 @@ export interface UpdateScheduledTestPlanRequest {
   reasoning_effort?: string
   degradation_enabled?: boolean
   degradation_match_text?: string
+  degradation_on_mismatch?: boolean
 }
 
 // Payment types
