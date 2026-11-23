@@ -947,19 +947,29 @@ func (s *AccountTestService) testBedrockAccountConnection(c *gin.Context, ctx co
 
 	// Bedrock non-streaming response is standard Claude JSON, extract the text
 	var result struct {
-		Content []struct {
+		StopReason string `json:"stop_reason"`
+		Content    []struct {
 			Text string `json:"text"`
 		} `json:"content"`
 	}
 	if err := json.Unmarshal(body, &result); err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Failed to parse response: %s", err.Error()))
 	}
-
 	text := ""
-	if len(result.Content) > 0 {
+	requireComplete := scheduledTestRequiresCompleteAnswer(c)
+	if requireComplete {
+		if claudeTestResponseTruncated(result.StopReason) {
+			return s.sendErrorAndEnd(c, "Claude response was truncated")
+		}
+		var answer strings.Builder
+		for _, block := range result.Content {
+			answer.WriteString(block.Text)
+		}
+		text = answer.String()
+	} else if len(result.Content) > 0 {
 		text = result.Content[0].Text
 	}
-	if text == "" {
+	if text == "" && !requireComplete {
 		text = "(empty response)"
 	}
 
@@ -2700,7 +2710,7 @@ func (s *AccountTestService) testAntigravityAccountConnection(c *gin.Context, ac
 	s.sendEvent(c, TestEvent{Type: "test_start", Model: testModelID})
 
 	// 调用 AntigravityGatewayService.TestConnectionWithPrompt（复用协议转换逻辑）
-	result, err := s.antigravityGatewayService.TestConnectionWithPrompt(ctx, account, testModelID, prompt, effort...)
+	result, err := s.antigravityGatewayService.testConnectionWithPrompt(ctx, account, testModelID, prompt, scheduledTestRequiresCompleteAnswer(c), effort...)
 	if err != nil {
 		return s.sendErrorAndEnd(c, err.Error())
 	}
@@ -2915,11 +2925,15 @@ func createGeminiTestPayload(modelID string, prompt string, effort ...string) []
 // processGeminiStream processes SSE stream from Gemini API
 func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader) error {
 	reader := bufio.NewReader(body)
+	requireComplete := scheduledTestRequiresCompleteAnswer(c)
 
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil {
 			if err == io.EOF {
+				if requireComplete {
+					return s.sendErrorAndEnd(c, "Gemini stream ended before finishReason")
+				}
 				s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 				return nil
 			}
@@ -2933,6 +2947,9 @@ func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader)
 
 		jsonStr := strings.TrimPrefix(line, "data: ")
 		if jsonStr == "[DONE]" {
+			if requireComplete {
+				return s.sendErrorAndEnd(c, "Gemini stream ended before finishReason")
+			}
 			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 			return nil
 		}
@@ -2981,6 +2998,9 @@ func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader)
 
 				// Check for completion after extracting content
 				if finishReason, ok := candidate["finishReason"].(string); ok && finishReason != "" {
+					if requireComplete && finishReason != "STOP" {
+						return s.sendErrorAndEnd(c, "Gemini response did not complete normally")
+					}
 					s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 					return nil
 				}
@@ -3117,11 +3137,15 @@ func (s *AccountTestService) emitChatCompletionsTestText(c *gin.Context, fields 
 // processClaudeStream processes the SSE stream from Claude API
 func (s *AccountTestService) processClaudeStream(c *gin.Context, body io.Reader) error {
 	reader := bufio.NewReader(body)
+	requireComplete := scheduledTestRequiresCompleteAnswer(c)
 
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil {
 			if err == io.EOF {
+				if requireComplete {
+					return s.sendErrorAndEnd(c, "Claude stream ended before message_stop")
+				}
 				s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 				return nil
 			}
@@ -3135,6 +3159,9 @@ func (s *AccountTestService) processClaudeStream(c *gin.Context, body io.Reader)
 
 		jsonStr := sseDataPrefix.ReplaceAllString(line, "")
 		if jsonStr == "[DONE]" {
+			if requireComplete {
+				return s.sendErrorAndEnd(c, "Claude stream ended before message_stop")
+			}
 			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 			return nil
 		}
@@ -3154,6 +3181,10 @@ func (s *AccountTestService) processClaudeStream(c *gin.Context, body io.Reader)
 		case "message_stop":
 			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 			return nil
+		case "message_delta":
+			if requireComplete && claudeTestStreamResponseTruncated(data) {
+				return s.sendErrorAndEnd(c, "Claude response was truncated")
+			}
 		case "error":
 			errorMsg := "Unknown error"
 			if errData, ok := data["error"].(map[string]any); ok {
@@ -3166,12 +3197,28 @@ func (s *AccountTestService) processClaudeStream(c *gin.Context, body io.Reader)
 	}
 }
 
+func claudeTestStreamResponseTruncated(data map[string]any) bool {
+	delta, _ := data["delta"].(map[string]any)
+	reason, _ := delta["stop_reason"].(string)
+	return claudeTestResponseTruncated(reason)
+}
+
+func claudeTestResponseTruncated(reason string) bool {
+	switch reason {
+	case "max_tokens", "model_context_window_exceeded":
+		return true
+	default:
+		return false
+	}
+}
+
 // processOpenAIChatCompletionsStream processes SSE chunks from the
 // OpenAI-compatible Chat Completions API.
 func (s *AccountTestService) processOpenAIChatCompletionsStream(c *gin.Context, body io.Reader) error {
 	reader := bufio.NewReader(body)
 	seenJSON := false
 	seenFinish := false
+	requireComplete := scheduledTestRequiresCompleteAnswer(c)
 
 	for {
 		line, err := reader.ReadString('\n')
@@ -3197,6 +3244,9 @@ func (s *AccountTestService) processOpenAIChatCompletionsStream(c *gin.Context, 
 
 		jsonStr := sseDataPrefix.ReplaceAllString(line, "")
 		if jsonStr == "[DONE]" {
+			if requireComplete && !seenFinish {
+				return s.sendErrorAndEnd(c, "Chat Completions stream ended before finish_reason")
+			}
 			s.sendEvent(c, TestEvent{Type: "status", Text: "已通过 /v1/chat/completions 验证"})
 			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 			return nil
@@ -3232,6 +3282,9 @@ func (s *AccountTestService) processOpenAIChatCompletionsStream(c *gin.Context, 
 				s.emitChatCompletionsTestText(c, message)
 			}
 			if finishReason, ok := choice["finish_reason"].(string); ok && finishReason != "" {
+				if requireComplete && (finishReason == "length" || finishReason == "content_filter") {
+					return s.sendErrorAndEnd(c, "Chat Completions response did not complete normally")
+				}
 				seenFinish = true
 			}
 		}
@@ -3242,6 +3295,7 @@ func (s *AccountTestService) processOpenAIChatCompletionsStream(c *gin.Context, 
 func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader) error {
 	reader := bufio.NewReader(body)
 	seenCompleted := false
+	requireComplete := scheduledTestRequiresCompleteAnswer(c)
 
 	for {
 		line, err := reader.ReadString('\n')
@@ -3289,8 +3343,19 @@ func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader)
 				s.sendEvent(c, TestEvent{Type: "thinking", Text: delta})
 			}
 		case "response.completed", "response.done":
+			if requireComplete {
+				if responseData, ok := data["response"].(map[string]any); ok {
+					if status, _ := responseData["status"].(string); status != "" && status != "completed" {
+						return s.sendErrorAndEnd(c, "OpenAI response did not complete normally")
+					}
+				}
+			}
 			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 			return nil
+		case "response.incomplete", "response.cancelled", "response.canceled":
+			if requireComplete {
+				return s.sendErrorAndEnd(c, "OpenAI response did not complete normally")
+			}
 		case "response.failed":
 			errorMsg := "OpenAI response failed"
 			if responseData, ok := data["response"].(map[string]any); ok {

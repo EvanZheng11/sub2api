@@ -370,7 +370,10 @@ func (s *AntigravityGatewayService) TestConnection(ctx context.Context, account 
 
 // TestConnectionWithPrompt 测试 Antigravity 账号连接，支持为图片生成模型指定测试提示词。
 func (s *AntigravityGatewayService) TestConnectionWithPrompt(ctx context.Context, account *Account, modelID string, prompt string, effort ...string) (*TestConnectionResult, error) {
+	return s.testConnectionWithPrompt(ctx, account, modelID, prompt, false, effort...)
+}
 
+func (s *AntigravityGatewayService) testConnectionWithPrompt(ctx context.Context, account *Account, modelID string, prompt string, requireComplete bool, effort ...string) (*TestConnectionResult, error) {
 	// 获取 token
 	if s.tokenProvider == nil {
 		return nil, errors.New("antigravity token provider not configured")
@@ -459,7 +462,10 @@ func (s *AntigravityGatewayService) TestConnectionWithPrompt(ctx context.Context
 		return nil, fmt.Errorf("API 返回 %d: %s", result.resp.StatusCode, string(respBody))
 	}
 
-	text, images := extractContentFromSSEResponse(respBody)
+	text, images, err := extractContentFromSSEResponse(respBody, requireComplete)
+	if err != nil {
+		return nil, err
+	}
 	return &TestConnectionResult{Text: text, Images: images, MappedModel: mappedModel}, nil
 }
 
@@ -581,9 +587,10 @@ func antigravityTestPrompt(prompt string) string {
 }
 
 // extractContentFromSSEResponse 从 SSE 流式响应中提取文本和内联图片
-func extractContentFromSSEResponse(respBody []byte) (string, []TestConnectionImage) {
+func extractContentFromSSEResponse(respBody []byte, requireComplete bool) (string, []TestConnectionImage, error) {
 	var texts []string
 	var images []TestConnectionImage
+	completed := false
 	lines := bytes.Split(respBody, []byte("\n"))
 
 	for _, line := range lines {
@@ -615,6 +622,9 @@ func extractContentFromSSEResponse(respBody []byte) (string, []TestConnectionIma
 			// 尝试直接从 candidates 提取（某些响应格式）
 			response = data
 		}
+		if requireComplete && (data["error"] != nil || response["error"] != nil) {
+			return "", nil, errors.New("Antigravity response contained an upstream error")
+		}
 
 		candidates, ok := response["candidates"].([]any)
 		if !ok || len(candidates) == 0 {
@@ -624,6 +634,15 @@ func extractContentFromSSEResponse(respBody []byte) (string, []TestConnectionIma
 		candidate, ok := candidates[0].(map[string]any)
 		if !ok {
 			continue
+		}
+
+		if requireComplete {
+			if reason, _ := candidate["finishReason"].(string); reason != "" {
+				if reason != "STOP" {
+					return "", nil, errors.New("Antigravity response did not complete normally")
+				}
+				completed = true
+			}
 		}
 
 		content, ok := candidate["content"].(map[string]any)
@@ -638,7 +657,8 @@ func extractContentFromSSEResponse(respBody []byte) (string, []TestConnectionIma
 
 		for _, part := range parts {
 			if partMap, ok := part.(map[string]any); ok {
-				if text, ok := partMap["text"].(string); ok && text != "" {
+				thought, _ := partMap["thought"].(bool)
+				if text, ok := partMap["text"].(string); ok && text != "" && (!requireComplete || !thought) {
 					texts = append(texts, text)
 				}
 				if inlineData, ok := partMap["inlineData"].(map[string]any); ok {
@@ -655,7 +675,10 @@ func extractContentFromSSEResponse(respBody []byte) (string, []TestConnectionIma
 		}
 	}
 
-	return strings.Join(texts, ""), images
+	if requireComplete && !completed {
+		return "", nil, errors.New("Antigravity stream ended before finishReason")
+	}
+	return strings.Join(texts, ""), images, nil
 }
 
 // injectIdentityPatchToGeminiRequest 为 Gemini 格式请求注入身份提示词

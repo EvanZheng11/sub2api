@@ -118,7 +118,9 @@ func TestScheduledRepositoryTemporaryPostgres(t *testing.T) {
 	defer db.Close()
 	ctx := context.Background()
 	require.NoError(t, db.PingContext(ctx))
-	_, err = db.ExecContext(ctx, `CREATE TABLE accounts(id BIGSERIAL PRIMARY KEY,name TEXT NOT NULL)`)
+	_, err = db.ExecContext(ctx, `CREATE TABLE accounts(id BIGSERIAL PRIMARY KEY,name TEXT NOT NULL,
+ priority INTEGER NOT NULL DEFAULT 23, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), deleted_at TIMESTAMPTZ);
+ CREATE TABLE scheduler_outbox(event_type TEXT NOT NULL, account_id BIGINT NOT NULL)`)
 	require.NoError(t, err)
 	for _, name := range []string{"246_test_questions.sql", "066_add_scheduled_test_tables.sql", "070_add_scheduled_test_auto_recover.sql"} {
 		content, err := os.ReadFile(filepath.Join("../../migrations", name))
@@ -141,29 +143,45 @@ func TestScheduledRepositoryTemporaryPostgres(t *testing.T) {
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, string(content))
 	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE scheduled_test_plans SET degradation_enabled=TRUE, degradation_match_text='旧匹配正文' WHERE id=1`)
+	require.NoError(t, err)
+	content, err = os.ReadFile("../../migrations/253_scheduled_test_degradation_on_mismatch.sql")
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, string(content))
+	require.NoError(t, err)
 	plans := NewScheduledTestPlanRepository(db)
 	results := NewScheduledTestResultRepository(db)
 	legacy, err := plans.GetByID(ctx, 1)
 	require.NoError(t, err)
 	require.Nil(t, legacy.TestQuestionID)
 	require.Empty(t, legacy.ReasoningEffort)
-	require.False(t, legacy.DegradationEnabled)
-	require.Empty(t, legacy.DegradationMatchText)
+	require.True(t, legacy.DegradationEnabled)
+	require.Equal(t, "旧匹配正文", legacy.DegradationMatchText)
+	require.False(t, legacy.DegradationOnMismatch)
 	old, err := results.ListByPlanID(ctx, 1, 50)
 	require.NoError(t, err)
 	require.Equal(t, "旧正文", old[0].ResponseText)
 	require.Empty(t, old[0].Media)
 	id := int64(1)
 	due := time.Now().Add(-time.Minute)
-	p, err := plans.Create(ctx, &service.ScheduledTestPlan{AccountID: 1, ModelID: "gpt-5.4", TestQuestionID: &id, ReasoningEffort: "high", CronExpression: "* * * * *", Enabled: true, MaxResults: 50, NextRunAt: &due, DegradationEnabled: true, DegradationMatchText: " 正文\n"})
+	p, err := plans.Create(ctx, &service.ScheduledTestPlan{AccountID: 1, ModelID: "gpt-5.4", TestQuestionID: &id, ReasoningEffort: "high", CronExpression: "* * * * *", Enabled: true, MaxResults: 50, NextRunAt: &due, DegradationEnabled: true, DegradationMatchText: " 正文\n", DegradationOnMismatch: true})
 	require.NoError(t, err)
 	require.Equal(t, "测试账号", p.AccountName)
 	require.NotEmpty(t, p.QuestionTitle)
 	require.True(t, p.DegradationEnabled)
+	require.True(t, p.DegradationOnMismatch)
 	require.Equal(t, " 正文\n", p.DegradationMatchText)
+	// 重放迁移既不报错，也不把已写入的错答模式恢复成默认值。
+	_, err = db.ExecContext(ctx, string(content))
+	require.NoError(t, err)
+	duePlans, err := plans.ListDue(ctx, time.Now())
+	require.NoError(t, err)
+	require.Len(t, duePlans, 1)
+	require.True(t, duePlans[0].DegradationOnMismatch)
 	list, err := plans.List(ctx, &id)
 	require.NoError(t, err)
 	require.Len(t, list, 1)
+	require.True(t, list[0].DegradationOnMismatch)
 	byAccount, err := plans.ListByAccountID(ctx, 1)
 	require.NoError(t, err)
 	require.Len(t, byAccount, 2)
@@ -213,10 +231,12 @@ func TestScheduledRepositoryTemporaryPostgres(t *testing.T) {
 	p.ModelID = "gpt-other"
 	p.ReasoningEffort = "low"
 	p.DegradationEnabled = false
+	p.DegradationOnMismatch = false
 	p.DegradationMatchText = "新匹配正文"
 	p, err = plans.Update(ctx, p)
 	require.NoError(t, err)
 	require.False(t, p.DegradationEnabled)
+	require.False(t, p.DegradationOnMismatch)
 	require.Equal(t, "新匹配正文", p.DegradationMatchText)
 	_, err = db.ExecContext(ctx, `DELETE FROM test_questions WHERE id=1`)
 	require.NoError(t, err)
@@ -261,4 +281,19 @@ func TestScheduledRepositoryTemporaryPostgres(t *testing.T) {
 	_, claimed, err = plans.ClaimManualRun(ctx, &stale, now)
 	require.NoError(t, err)
 	require.False(t, claimed, "配置更新后旧快照不能执行")
+
+	accounts := &accountRepository{sql: db}
+	changed, err := accounts.DegradeAccountOnce(ctx, 1)
+	require.NoError(t, err)
+	require.True(t, changed)
+	changed, err = accounts.DegradeAccountOnce(ctx, 1)
+	require.NoError(t, err)
+	require.False(t, changed)
+	var priority, outboxEvents int
+	var degraded bool
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT priority, degraded FROM accounts WHERE id=1`).Scan(&priority, &degraded))
+	require.Equal(t, 33, priority)
+	require.True(t, degraded)
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM scheduler_outbox WHERE account_id=1`).Scan(&outboxEvents))
+	require.Equal(t, 1, outboxEvents)
 }
