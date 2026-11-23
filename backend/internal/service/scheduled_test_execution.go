@@ -150,6 +150,7 @@ func (s *AccountTestService) RunScheduledTest(ctx context.Context, plan *Schedul
 		return finishError(fmt.Errorf("账号不存在"))
 	}
 	result.AccountName = account.Name
+	result.accountAlreadyDegraded = account.Degraded
 	if question != nil {
 		if err := validateScheduledQuestionModel(account, plan.ModelID, question); err != nil {
 			return finishError(err)

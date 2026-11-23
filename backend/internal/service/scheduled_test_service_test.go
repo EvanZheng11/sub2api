@@ -144,8 +144,10 @@ func TestScheduledDegradationRequiresAutomaticSuccessfulExactBody(t *testing.T) 
 		name, match        string
 		enabled, manual    bool
 		failed, wantChange bool
+		alreadyDegraded    bool
 	}{
 		{name: "自动执行完整匹配", match: matchingBody, enabled: true, wantChange: true},
+		{name: "带标记只保存正常测试结果", match: matchingBody, enabled: true, alreadyDegraded: true},
 		{name: "手动执行完整匹配", match: matchingBody, enabled: true, manual: true},
 		{name: "关闭降级仍保存结果", match: matchingBody},
 		{name: "空匹配未启用", enabled: true},
@@ -164,6 +166,7 @@ func TestScheduledDegradationRequiresAutomaticSuccessfulExactBody(t *testing.T) 
 				stream += "data: {\"type\":\"error\",\"error\":{\"message\":\"上游失败\"}}\n\n"
 			}
 			account := reasoningTestOpenAIAccount()
+			account.Degraded = tc.alreadyDegraded
 			svc := reasoningTestService(account, &httpUpstreamRecorder{resp: &http.Response{
 				StatusCode: 200, Header: http.Header{"Content-Type": []string{"text/event-stream"}},
 				Body: io.NopCloser(strings.NewReader(stream)),

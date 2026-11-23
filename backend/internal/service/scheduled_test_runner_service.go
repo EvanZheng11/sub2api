@@ -198,7 +198,7 @@ func (s *ScheduledTestRunnerService) executePlan(ctx context.Context, plan *Sche
 	// 上游超时/取消后仍需保存错误结果，不复用已取消的扫描 context。
 	persistCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	degrade := automatic && plan.DegradationEnabled && plan.DegradationMatchText != "" &&
+	degrade := automatic && plan.DegradationEnabled && !result.accountAlreadyDegraded && plan.DegradationMatchText != "" &&
 		result.Status == TestRecordStatusSuccess && result.ResponseText == plan.DegradationMatchText
 	if err := s.scheduledSvc.SaveResult(persistCtx, plan.ID, plan.MaxResults, result); err != nil {
 		// 不记录原始存储错误，驱动错误可能包含完整 SQL 参数或结果正文。
