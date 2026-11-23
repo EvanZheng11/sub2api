@@ -7,21 +7,23 @@ import (
 
 // ScheduledTestPlan represents a scheduled test plan domain model.
 type ScheduledTestPlan struct {
-	TestQuestionID  *int64     `json:"test_question_id,omitempty"`
-	ReasoningEffort string     `json:"reasoning_effort"`
-	AccountName     string     `json:"account_name"`
-	QuestionTitle   string     `json:"question_title"`
-	ID              int64      `json:"id"`
-	AccountID       int64      `json:"account_id"`
-	ModelID         string     `json:"model_id"`
-	CronExpression  string     `json:"cron_expression"`
-	Enabled         bool       `json:"enabled"`
-	MaxResults      int        `json:"max_results"`
-	AutoRecover     bool       `json:"auto_recover"`
-	LastRunAt       *time.Time `json:"last_run_at"`
-	NextRunAt       *time.Time `json:"next_run_at"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	TestQuestionID       *int64     `json:"test_question_id,omitempty"`
+	ReasoningEffort      string     `json:"reasoning_effort"`
+	AccountName          string     `json:"account_name"`
+	QuestionTitle        string     `json:"question_title"`
+	ID                   int64      `json:"id"`
+	AccountID            int64      `json:"account_id"`
+	ModelID              string     `json:"model_id"`
+	CronExpression       string     `json:"cron_expression"`
+	Enabled              bool       `json:"enabled"`
+	MaxResults           int        `json:"max_results"`
+	AutoRecover          bool       `json:"auto_recover"`
+	DegradationEnabled   bool       `json:"degradation_enabled"`
+	DegradationMatchText string     `json:"degradation_match_text"`
+	LastRunAt            *time.Time `json:"last_run_at"`
+	NextRunAt            *time.Time `json:"next_run_at"`
+	CreatedAt            time.Time  `json:"created_at"`
+	UpdatedAt            time.Time  `json:"updated_at"`
 }
 
 // ScheduledTestResult represents a single test execution result.

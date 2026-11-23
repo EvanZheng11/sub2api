@@ -247,7 +247,7 @@ func TestScheduledManualCanceledExecutionStillSavesAndReleases(t *testing.T) {
 	go func() {
 		defer close(done)
 		defer release()
-		_, _ = runner.executePlan(ctx, plan)
+		_, _ = runner.executePlan(ctx, plan, false)
 	}()
 	<-q.entered
 	cancel()

@@ -130,7 +130,7 @@ func (s *ScheduledTestRunnerService) runManualPlan(runID string, plan *Scheduled
 	}()
 	// 先释放 PG 锁，再发布终态，查询到 completed 后可安全重新发起。
 	defer release()
-	result, runErr = s.executePlan(ctx, plan)
+	result, runErr = s.executePlan(ctx, plan, false)
 }
 
 func (s *ScheduledTestRunnerService) GetRun(planID int64, runID string) (*ScheduledTestRun, error) {

@@ -119,6 +119,12 @@ func (s *ScheduledTestService) validatePlan(ctx context.Context, plan *Scheduled
 	if plan.AccountID <= 0 || plan.MaxResults < 0 || plan.MaxResults > 1000 {
 		return fmt.Errorf("账号或结果保留数量无效（最多 1000 条）")
 	}
+	if plan.DegradationEnabled && plan.DegradationMatchText == "" {
+		return fmt.Errorf("启用自动降级时必须填写匹配正文")
+	}
+	if len(plan.DegradationMatchText) > maxTestRecordResponseBytes || strings.ContainsRune(plan.DegradationMatchText, 0) {
+		return fmt.Errorf("匹配正文不能超过 64 KiB 或包含空字符")
+	}
 	plan.ModelID = strings.TrimSpace(plan.ModelID)
 	if len(plan.ModelID) > 100 || strings.ContainsFunc(plan.ModelID, unicode.IsControl) || strings.ContainsAny(plan.ModelID, " \t") {
 		return fmt.Errorf("模型标识无效")

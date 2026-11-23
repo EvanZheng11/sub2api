@@ -185,11 +185,11 @@ func (s *ScheduledTestRunnerService) runClaimedCronPlan(ctx context.Context, pla
 		return
 	}
 	defer release()
-	_, _ = s.executePlan(ctx, plan)
+	_, _ = s.executePlan(ctx, plan, true)
 }
 
 // 两种入口共用执行、独立保存 context 与 autoRecover；上游测试失败由 result 表达。
-func (s *ScheduledTestRunnerService) executePlan(ctx context.Context, plan *ScheduledTestPlan) (*ScheduledTestResult, error) {
+func (s *ScheduledTestRunnerService) executePlan(ctx context.Context, plan *ScheduledTestPlan, automatic bool) (*ScheduledTestResult, error) {
 	result, err := s.accountTestSvc.RunScheduledTest(ctx, plan)
 	if err != nil || result == nil {
 		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] plan=%d stage=execute failed error_type=%T", plan.ID, err)
@@ -198,17 +198,36 @@ func (s *ScheduledTestRunnerService) executePlan(ctx context.Context, plan *Sche
 	// 上游超时/取消后仍需保存错误结果，不复用已取消的扫描 context。
 	persistCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	degrade := automatic && plan.DegradationEnabled && plan.DegradationMatchText != "" &&
+		result.Status == TestRecordStatusSuccess && result.ResponseText == plan.DegradationMatchText
 	if err := s.scheduledSvc.SaveResult(persistCtx, plan.ID, plan.MaxResults, result); err != nil {
 		// 不记录原始存储错误，驱动错误可能包含完整 SQL 参数或结果正文。
 		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] plan=%d stage=save failed error_type=%T", plan.ID, err)
 		return nil, errScheduledTestSave
 	}
 
+	if degrade {
+		s.tryDegradeAccount(persistCtx, plan)
+	}
 	// Auto-recover account if test succeeded and auto_recover is enabled.
 	if result.Status == "success" && plan.AutoRecover {
 		s.tryRecoverAccount(persistCtx, plan.AccountID, plan.ID)
 	}
 	return result, nil
+}
+
+func (s *ScheduledTestRunnerService) tryDegradeAccount(ctx context.Context, plan *ScheduledTestPlan) {
+	repo, ok := s.accountTestSvc.accountRepo.(AccountDegradationRepository)
+	if !ok {
+		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] plan=%d account=%d 降级存储不可用", plan.ID, plan.AccountID)
+		return
+	}
+	changed, err := repo.DegradeAccountOnce(ctx, plan.AccountID)
+	if err != nil {
+		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] plan=%d account=%d 降级失败 error_type=%T", plan.ID, plan.AccountID, err)
+	} else if changed {
+		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] plan=%d account=%d 已降级", plan.ID, plan.AccountID)
+	}
 }
 
 // tryRecoverAccount attempts to recover an account from recoverable runtime state.

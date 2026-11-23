@@ -81,9 +81,9 @@ func scheduledReadRequest(r *gin.Engine, method, path, token string) *httptest.R
 
 func scheduledReadPlanRows() *sqlmock.Rows {
 	now := time.Date(2026, 11, 13, 8, 0, 0, 0, time.UTC)
-	return sqlmock.NewRows([]string{"id", "account_id", "model_id", "cron_expression", "enabled", "max_results", "auto_recover", "last_run_at", "next_run_at", "created_at", "updated_at", "test_question_id", "reasoning_effort", "account_name", "question_title"}).
-		AddRow(11, 101, "gpt-5", "* * * * *", true, 50, false, now, now.Add(time.Minute), now, now, 3, "high", "其他组账号", "题目甲").
-		AddRow(12, 202, "gpt-5", "0 * * * *", false, 50, false, nil, now.Add(time.Hour), now, now, 4, "low", "另一账号", "题目乙")
+	return sqlmock.NewRows([]string{"id", "account_id", "model_id", "cron_expression", "enabled", "max_results", "auto_recover", "last_run_at", "next_run_at", "created_at", "updated_at", "test_question_id", "reasoning_effort", "degradation_enabled", "degradation_match_text", "account_name", "question_title"}).
+		AddRow(11, 101, "gpt-5", "* * * * *", true, 50, false, now, now.Add(time.Minute), now, now, 3, "high", true, "管理员配置的匹配正文", "其他组账号", "题目甲").
+		AddRow(12, 202, "gpt-5", "0 * * * *", false, 50, false, nil, now.Add(time.Hour), now, now, 4, "low", false, "", "另一账号", "题目乙")
 }
 
 func scheduledReadResultRows() *sqlmock.Rows {
@@ -109,7 +109,7 @@ func TestScheduledTestReadonlyRoutesAuthenticatedData(t *testing.T) {
 	var objects []map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &objects))
 	require.Len(t, objects[0], 15)
-	for _, field := range []string{"credentials", "proxy", "proxy_id", "api_key", "access_token", "extra"} {
+	for _, field := range []string{"credentials", "proxy", "proxy_id", "api_key", "access_token", "extra", "degradation_enabled", "degradation_match_text"} {
 		require.NotContains(t, objects[0], field)
 	}
 
@@ -156,6 +156,7 @@ func TestScheduledTestReadonlyRoutesPermissions(t *testing.T) {
 		{"POST", "/admin/scheduled-test-plans/11/run"},
 		{"GET", "/admin/scheduled-test-plans/11/runs/test-run"},
 		{"GET", "/admin/accounts"},
+		{"POST", "/admin/accounts/101/clear-degradation"},
 	} {
 		w := scheduledReadRequest(r, tc.method, tc.path, token)
 		require.Equal(t, 403, w.Code, tc.method+" "+tc.path+": "+w.Body.String())

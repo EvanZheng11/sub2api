@@ -149,6 +149,11 @@ type AccountBillingSettingsRepository interface {
 	) error
 }
 
+type AccountDegradationRepository interface {
+	DegradeAccountOnce(ctx context.Context, id int64) (bool, error)
+	ClearAccountDegradation(ctx context.Context, id int64) error
+}
+
 // AdminAccountRepository makes the account-duplication write capability an explicit
 // construction dependency without forcing read-only gateway test doubles to implement it.
 type AdminAccountRepository interface {

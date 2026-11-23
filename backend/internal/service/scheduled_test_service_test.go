@@ -96,6 +96,10 @@ func TestScheduledPlanValidationAndLegacy(t *testing.T) {
 		{"永不执行cron", func(p *ScheduledTestPlan) { p.CronExpression = "0 0 31 2 *" }},
 		{"超大保留数", func(p *ScheduledTestPlan) { p.MaxResults = 1001 }},
 		{"图片模型不能执行文件题", func(p *ScheduledTestPlan) { p.ModelID = "gpt-image-1" }},
+		{"启用降级但没有正文", func(p *ScheduledTestPlan) { p.DegradationEnabled = true }},
+		{"匹配正文过长", func(p *ScheduledTestPlan) {
+			p.DegradationMatchText = strings.Repeat("x", maxTestRecordResponseBytes+1)
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := &ScheduledTestPlan{AccountID: account.ID, ModelID: "gpt-5.4", TestQuestionID: &id, CronExpression: "*/5 * * * *"}
@@ -121,6 +125,78 @@ func TestScheduledPlanValidationAndLegacy(t *testing.T) {
 	p.ModelID = "not-allowed"
 	_, err = s.UpdatePlan(context.Background(), p)
 	require.ErrorContains(t, err, "不支持此模型")
+}
+
+type scheduledDegradationRepo struct {
+	AccountRepository
+	AccountDegradationRepository
+	degradedIDs []int64
+}
+
+func (r *scheduledDegradationRepo) DegradeAccountOnce(_ context.Context, id int64) (bool, error) {
+	r.degradedIDs = append(r.degradedIDs, id)
+	return true, nil
+}
+
+func TestScheduledDegradationRequiresAutomaticSuccessfulExactBody(t *testing.T) {
+	const matchingBody = " 正文\n"
+	for _, tc := range []struct {
+		name, match        string
+		enabled, manual    bool
+		failed, wantChange bool
+	}{
+		{name: "自动执行完整匹配", match: matchingBody, enabled: true, wantChange: true},
+		{name: "手动执行完整匹配", match: matchingBody, enabled: true, manual: true},
+		{name: "关闭降级仍保存结果", match: matchingBody},
+		{name: "空匹配未启用", enabled: true},
+		{name: "不能忽略首尾空白", match: "正文", enabled: true},
+		{name: "不能匹配正文前缀", match: " 正文", enabled: true},
+		{name: "不能把思考算入正文", match: "思考" + matchingBody, enabled: true},
+		{name: "失败时正文相同也不降级", match: matchingBody, enabled: true, failed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stream := "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"思考\"}\n\n" +
+				"data: {\"type\":\"response.output_text.delta\",\"delta\":\" 正\"}\n\n" +
+				"data: {\"type\":\"response.output_text.delta\",\"delta\":\"文\\n\"}\n\n"
+			if !tc.failed {
+				stream += "data: {\"type\":\"response.completed\"}\n\n"
+			} else {
+				stream += "data: {\"type\":\"error\",\"error\":{\"message\":\"上游失败\"}}\n\n"
+			}
+			account := reasoningTestOpenAIAccount()
+			svc := reasoningTestService(account, &httpUpstreamRecorder{resp: &http.Response{
+				StatusCode: 200, Header: http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body: io.NopCloser(strings.NewReader(stream)),
+			}})
+			repo := &scheduledDegradationRepo{AccountRepository: svc.accountRepo}
+			svc.accountRepo = repo
+			plan := &ScheduledTestPlan{ID: 1, AccountID: account.ID, ModelID: "gpt-5.4", CronExpression: "* * * * *",
+				Enabled: true, MaxResults: 50, DegradationEnabled: tc.enabled, DegradationMatchText: tc.match}
+			plans := &manualPlansStub{plans: map[int64]*ScheduledTestPlan{plan.ID: plan}, locked: map[int64]bool{}}
+			results := &scheduledResultStub{}
+			runner := NewScheduledTestRunnerService(plans, NewScheduledTestService(plans, results, svc), svc, nil, nil)
+			ctx := context.Background()
+			if tc.manual {
+				run, err := runner.RunNow(ctx, plan.ID)
+				require.NoError(t, err)
+				require.Equal(t, "completed", awaitManualRun(t, runner, plan.ID, run.RunID).Status)
+			} else {
+				runner.runOnePlan(ctx, plan)
+			}
+			require.NotNil(t, results.result)
+			require.Equal(t, matchingBody, results.result.ResponseText)
+			if tc.failed {
+				require.Equal(t, TestRecordStatusFailed, results.result.Status)
+			} else {
+				require.Equal(t, TestRecordStatusSuccess, results.result.Status)
+			}
+			if tc.wantChange {
+				require.Equal(t, []int64{account.ID}, repo.degradedIDs)
+			} else {
+				require.Empty(t, repo.degradedIDs)
+			}
+		})
+	}
 }
 
 func TestScheduledExecutionTextFileAndSnapshot(t *testing.T) {

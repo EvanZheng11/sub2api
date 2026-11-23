@@ -1316,6 +1316,17 @@ func (s *adminServiceImpl) RefreshAccountCredentials(ctx context.Context, id int
 	return account, nil
 }
 
+func (s *adminServiceImpl) ClearAccountDegradation(ctx context.Context, id int64) (*Account, error) {
+	repo, ok := s.accountRepo.(AccountDegradationRepository)
+	if !ok {
+		return nil, errors.New("账号降级存储不可用")
+	}
+	if err := repo.ClearAccountDegradation(ctx, id); err != nil {
+		return nil, err
+	}
+	return s.accountRepo.GetByID(ctx, id)
+}
+
 func (s *adminServiceImpl) ClearAccountError(ctx context.Context, id int64) (*Account, error) {
 	if err := s.accountRepo.ClearError(ctx, id); err != nil {
 		return nil, err
