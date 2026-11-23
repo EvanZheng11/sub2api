@@ -13,7 +13,7 @@ import (
 
 // 计划名称由子查询读取，避免账号/题目删除后丢失计划，结果中的名称则是执行快照。
 const planColumns = `id, account_id, model_id, cron_expression, enabled, max_results, auto_recover,
- last_run_at, next_run_at, created_at, updated_at, test_question_id, reasoning_effort,
+ last_run_at, next_run_at, created_at, updated_at, test_question_id, reasoning_effort, degradation_enabled, degradation_match_text,
  COALESCE((SELECT name FROM accounts WHERE accounts.id = scheduled_test_plans.account_id), ''),
  COALESCE((SELECT title FROM test_questions WHERE test_questions.id = scheduled_test_plans.test_question_id), '')`
 
@@ -25,9 +25,11 @@ func NewScheduledTestPlanRepository(db *sql.DB) service.ScheduledTestPlanReposit
 
 func (r *scheduledTestPlanRepository) Create(ctx context.Context, p *service.ScheduledTestPlan) (*service.ScheduledTestPlan, error) {
 	return scanPlan(r.db.QueryRowContext(ctx, `INSERT INTO scheduled_test_plans
- (account_id, model_id, cron_expression, enabled, max_results, auto_recover, next_run_at, test_question_id, reasoning_effort)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING `+planColumns,
-		p.AccountID, p.ModelID, p.CronExpression, p.Enabled, p.MaxResults, p.AutoRecover, p.NextRunAt, p.TestQuestionID, p.ReasoningEffort))
+ (account_id, model_id, cron_expression, enabled, max_results, auto_recover, next_run_at, test_question_id, reasoning_effort,
+ degradation_enabled, degradation_match_text)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING `+planColumns,
+		p.AccountID, p.ModelID, p.CronExpression, p.Enabled, p.MaxResults, p.AutoRecover, p.NextRunAt, p.TestQuestionID, p.ReasoningEffort,
+		p.DegradationEnabled, p.DegradationMatchText))
 }
 
 func (r *scheduledTestPlanRepository) GetByID(ctx context.Context, id int64) (*service.ScheduledTestPlan, error) {
@@ -61,8 +63,10 @@ func (r *scheduledTestPlanRepository) ListDue(ctx context.Context, now time.Time
 func (r *scheduledTestPlanRepository) Update(ctx context.Context, p *service.ScheduledTestPlan) (*service.ScheduledTestPlan, error) {
 	return scanPlan(r.db.QueryRowContext(ctx, `UPDATE scheduled_test_plans SET
  model_id=$2, cron_expression=$3, enabled=$4, max_results=$5, auto_recover=$6, next_run_at=$7,
- test_question_id=$8, reasoning_effort=$9, updated_at=NOW() WHERE id=$1 RETURNING `+planColumns,
-		p.ID, p.ModelID, p.CronExpression, p.Enabled, p.MaxResults, p.AutoRecover, p.NextRunAt, p.TestQuestionID, p.ReasoningEffort))
+ test_question_id=$8, reasoning_effort=$9, degradation_enabled=$10, degradation_match_text=$11,
+ updated_at=NOW() WHERE id=$1 RETURNING `+planColumns,
+		p.ID, p.ModelID, p.CronExpression, p.Enabled, p.MaxResults, p.AutoRecover, p.NextRunAt, p.TestQuestionID, p.ReasoningEffort,
+		p.DegradationEnabled, p.DegradationMatchText))
 }
 
 func (r *scheduledTestPlanRepository) Delete(ctx context.Context, id int64) error {
@@ -191,7 +195,8 @@ type scannable interface{ Scan(dest ...any) error }
 func scanPlan(row scannable) (*service.ScheduledTestPlan, error) {
 	p := &service.ScheduledTestPlan{}
 	if err := row.Scan(&p.ID, &p.AccountID, &p.ModelID, &p.CronExpression, &p.Enabled, &p.MaxResults, &p.AutoRecover,
-		&p.LastRunAt, &p.NextRunAt, &p.CreatedAt, &p.UpdatedAt, &p.TestQuestionID, &p.ReasoningEffort, &p.AccountName, &p.QuestionTitle); err != nil {
+		&p.LastRunAt, &p.NextRunAt, &p.CreatedAt, &p.UpdatedAt, &p.TestQuestionID, &p.ReasoningEffort,
+		&p.DegradationEnabled, &p.DegradationMatchText, &p.AccountName, &p.QuestionTitle); err != nil {
 		return nil, err
 	}
 	return p, nil

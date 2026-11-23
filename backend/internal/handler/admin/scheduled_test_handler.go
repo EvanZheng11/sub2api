@@ -60,28 +60,40 @@ func (h *ScheduledTestHandler) GetRun(c *gin.Context) {
 }
 
 type createScheduledTestPlanRequest struct {
-	TestQuestionID  *int64 `json:"test_question_id"`
-	ReasoningEffort string `json:"reasoning_effort"`
-	AccountID       int64  `json:"account_id" binding:"required"`
-	ModelID         string `json:"model_id"`
-	CronExpression  string `json:"cron_expression" binding:"required"`
-	Enabled         *bool  `json:"enabled"`
-	MaxResults      int    `json:"max_results"`
-	AutoRecover     *bool  `json:"auto_recover"`
+	TestQuestionID       *int64 `json:"test_question_id"`
+	ReasoningEffort      string `json:"reasoning_effort"`
+	AccountID            int64  `json:"account_id" binding:"required"`
+	ModelID              string `json:"model_id"`
+	CronExpression       string `json:"cron_expression" binding:"required"`
+	Enabled              *bool  `json:"enabled"`
+	MaxResults           int    `json:"max_results"`
+	AutoRecover          *bool  `json:"auto_recover"`
+	DegradationEnabled   bool   `json:"degradation_enabled"`
+	DegradationMatchText string `json:"degradation_match_text"`
 }
 
 type updateScheduledTestPlanRequest struct {
-	TestQuestionID  *int64  `json:"test_question_id"`
-	ReasoningEffort *string `json:"reasoning_effort"`
-	ModelID         string  `json:"model_id"`
-	CronExpression  string  `json:"cron_expression"`
-	Enabled         *bool   `json:"enabled"`
-	MaxResults      int     `json:"max_results"`
-	AutoRecover     *bool   `json:"auto_recover"`
+	TestQuestionID       *int64  `json:"test_question_id"`
+	ReasoningEffort      *string `json:"reasoning_effort"`
+	ModelID              string  `json:"model_id"`
+	CronExpression       string  `json:"cron_expression"`
+	Enabled              *bool   `json:"enabled"`
+	MaxResults           int     `json:"max_results"`
+	AutoRecover          *bool   `json:"auto_recover"`
+	DegradationEnabled   *bool   `json:"degradation_enabled"`
+	DegradationMatchText *string `json:"degradation_match_text"`
 }
 
-// List 供管理员及登录用户只读查询全部计划，可按题库 ID 筛选。
+// List 供管理员查询计划及降级配置，可按题库 ID 筛选。
 func (h *ScheduledTestHandler) List(c *gin.Context) {
+	h.list(c, true)
+}
+
+func (h *ScheduledTestHandler) ListReadonly(c *gin.Context) {
+	h.list(c, false)
+}
+
+func (h *ScheduledTestHandler) list(c *gin.Context, includeDegradation bool) {
 	var questionID *int64
 	if raw, present := c.GetQuery("test_question_id"); present {
 		id, err := strconv.ParseInt(raw, 10, 64)
@@ -100,7 +112,21 @@ func (h *ScheduledTestHandler) List(c *gin.Context) {
 	if plans == nil {
 		plans = []*service.ScheduledTestPlan{}
 	}
-	c.JSON(http.StatusOK, plans)
+	if includeDegradation {
+		c.JSON(http.StatusOK, plans)
+		return
+	}
+	// 同名外层字段遮蔽管理配置，保留普通用户列表原有的 JSON 合约。
+	type readonlyPlan struct {
+		*service.ScheduledTestPlan
+		DegradationEnabled   *bool   `json:"degradation_enabled,omitempty"`
+		DegradationMatchText *string `json:"degradation_match_text,omitempty"`
+	}
+	items := make([]readonlyPlan, 0, len(plans))
+	for _, plan := range plans {
+		items = append(items, readonlyPlan{ScheduledTestPlan: plan})
+	}
+	c.JSON(http.StatusOK, items)
 }
 
 // ListByAccount GET /admin/accounts/:id/scheduled-test-plans
@@ -128,13 +154,15 @@ func (h *ScheduledTestHandler) Create(c *gin.Context) {
 	}
 
 	plan := &service.ScheduledTestPlan{
-		TestQuestionID:  req.TestQuestionID,
-		ReasoningEffort: req.ReasoningEffort,
-		AccountID:       req.AccountID,
-		ModelID:         req.ModelID,
-		CronExpression:  req.CronExpression,
-		Enabled:         true,
-		MaxResults:      req.MaxResults,
+		TestQuestionID:       req.TestQuestionID,
+		ReasoningEffort:      req.ReasoningEffort,
+		AccountID:            req.AccountID,
+		ModelID:              req.ModelID,
+		CronExpression:       req.CronExpression,
+		Enabled:              true,
+		MaxResults:           req.MaxResults,
+		DegradationEnabled:   req.DegradationEnabled,
+		DegradationMatchText: req.DegradationMatchText,
 	}
 	if req.Enabled != nil {
 		plan.Enabled = *req.Enabled
@@ -195,6 +223,12 @@ func (h *ScheduledTestHandler) Update(c *gin.Context) {
 	}
 	if req.AutoRecover != nil {
 		existing.AutoRecover = *req.AutoRecover
+	}
+	if req.DegradationEnabled != nil {
+		existing.DegradationEnabled = *req.DegradationEnabled
+	}
+	if req.DegradationMatchText != nil {
+		existing.DegradationMatchText = *req.DegradationMatchText
 	}
 
 	updated, err := h.scheduledTestSvc.UpdatePlan(c.Request.Context(), existing)

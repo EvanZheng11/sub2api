@@ -88,7 +88,7 @@ func TestScheduledHandlerContract(t *testing.T) {
 		router.ServeHTTP(w, r)
 		return w
 	}
-	w := call("POST", "/plans", `{"account_id":1,"model_id":"gpt-5.4","test_question_id":2,"reasoning_effort":"high","cron_expression":"*/5 * * * *"}`)
+	w := call("POST", "/plans", `{"account_id":1,"model_id":"gpt-5.4","test_question_id":2,"reasoning_effort":"high","cron_expression":"*/5 * * * *","degradation_enabled":true,"degradation_match_text":" 正文\n"}`)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Equal(t, int64(2), *plans.plan.TestQuestionID)
 	w = call("GET", "/plans?test_question_id=2", "")
@@ -98,6 +98,8 @@ func TestScheduledHandlerContract(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
 	require.Equal(t, "账号", list[0].AccountName)
 	require.Equal(t, "题目", list[0].QuestionTitle)
+	require.True(t, list[0].DegradationEnabled)
+	require.Equal(t, " 正文\n", list[0].DegradationMatchText)
 	w = call("GET", "/accounts/1/plans", "")
 	require.Equal(t, 200, w.Code)
 	w = call("PUT", "/plans/1", `{"reasoning_effort":"","enabled":false}`)
@@ -105,6 +107,12 @@ func TestScheduledHandlerContract(t *testing.T) {
 	require.Empty(t, plans.plan.ReasoningEffort)
 	require.False(t, plans.plan.Enabled)
 	require.NotNil(t, plans.plan.TestQuestionID)
+	require.True(t, plans.plan.DegradationEnabled)
+	require.Equal(t, " 正文\n", plans.plan.DegradationMatchText)
+	w = call("PUT", "/plans/1", `{"degradation_enabled":false,"degradation_match_text":""}`)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	require.False(t, plans.plan.DegradationEnabled)
+	require.Empty(t, plans.plan.DegradationMatchText)
 	w = call("GET", "/plans/1/results", "")
 	require.Equal(t, 200, w.Code)
 	var results []service.ScheduledTestResult

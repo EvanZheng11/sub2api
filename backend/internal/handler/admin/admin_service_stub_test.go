@@ -559,6 +559,10 @@ func (s *stubAdminService) RefreshAccountCredentials(ctx context.Context, id int
 	return &account, nil
 }
 
+func (s *stubAdminService) ClearAccountDegradation(ctx context.Context, id int64) (*service.Account, error) {
+	return &service.Account{ID: id}, nil
+}
+
 func (s *stubAdminService) ClearAccountError(ctx context.Context, id int64) (*service.Account, error) {
 	account := service.Account{ID: id, Name: "account", Status: service.StatusActive}
 	return &account, nil

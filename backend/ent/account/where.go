@@ -115,6 +115,11 @@ func Priority(v int) predicate.Account {
 	return predicate.Account(sql.FieldEQ(FieldPriority, v))
 }
 
+// Degraded applies equality check predicate on the "degraded" field. It's identical to DegradedEQ.
+func Degraded(v bool) predicate.Account {
+	return predicate.Account(sql.FieldEQ(FieldDegraded, v))
+}
+
 // RateMultiplier applies equality check predicate on the "rate_multiplier" field. It's identical to RateMultiplierEQ.
 func RateMultiplier(v float64) predicate.Account {
 	return predicate.Account(sql.FieldEQ(FieldRateMultiplier, v))
@@ -803,6 +808,16 @@ func PriorityLT(v int) predicate.Account {
 // PriorityLTE applies the LTE predicate on the "priority" field.
 func PriorityLTE(v int) predicate.Account {
 	return predicate.Account(sql.FieldLTE(FieldPriority, v))
+}
+
+// DegradedEQ applies the EQ predicate on the "degraded" field.
+func DegradedEQ(v bool) predicate.Account {
+	return predicate.Account(sql.FieldEQ(FieldDegraded, v))
+}
+
+// DegradedNEQ applies the NEQ predicate on the "degraded" field.
+func DegradedNEQ(v bool) predicate.Account {
+	return predicate.Account(sql.FieldNEQ(FieldDegraded, v))
 }
 
 // RateMultiplierEQ applies the EQ predicate on the "rate_multiplier" field.
