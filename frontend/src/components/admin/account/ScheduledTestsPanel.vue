@@ -107,6 +107,28 @@
               </p>
             </div>
           </div>
+          <div class="flex items-end">
+            <div>
+              <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                <Toggle v-model="newPlan.degradation_enabled" />
+                {{ t('admin.scheduledTests.degradationEnabled') }}
+              </label>
+              <p class="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
+                {{ t('admin.scheduledTests.degradationEnabledHelp') }}
+              </p>
+            </div>
+          </div>
+          <div v-if="newPlan.degradation_enabled" class="sm:col-span-2">
+            <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
+              {{ t('admin.scheduledTests.degradationMatchText') }}
+            </label>
+            <Input
+              v-model="newPlan.degradation_match_text"
+              data-testid="new-plan-degradation-match-text"
+              :placeholder="t('admin.scheduledTests.degradationMatchTextPlaceholder')"
+              :hint="t('admin.scheduledTests.degradationMatchTextHelp')"
+            />
+          </div>
         </div>
         <div class="mt-3 flex justify-end gap-2">
           <button
@@ -117,7 +139,7 @@
           </button>
           <button
             @click="handleCreate"
-            :disabled="!newPlan.model_id || !newPlan.cron_expression || creating"
+            :disabled="!newPlan.model_id || !newPlan.cron_expression || !isDegradationReady(newPlan) || creating"
             class="flex items-center gap-1.5 rounded-lg bg-primary-500 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-primary-600 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Icon v-if="creating" name="refresh" size="sm" class="animate-spin" :stroke-width="2" />
@@ -317,6 +339,28 @@
                   </p>
                 </div>
               </div>
+              <div class="flex items-end">
+                <div>
+                  <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                    <Toggle v-model="editForm.degradation_enabled" />
+                    {{ t('admin.scheduledTests.degradationEnabled') }}
+                  </label>
+                  <p class="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
+                    {{ t('admin.scheduledTests.degradationEnabledHelp') }}
+                  </p>
+                </div>
+              </div>
+              <div v-if="editForm.degradation_enabled" class="sm:col-span-2">
+                <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
+                  {{ t('admin.scheduledTests.degradationMatchText') }}
+                </label>
+                <Input
+                  v-model="editForm.degradation_match_text"
+                  data-testid="edit-plan-degradation-match-text"
+                  :placeholder="t('admin.scheduledTests.degradationMatchTextPlaceholder')"
+                  :hint="t('admin.scheduledTests.degradationMatchTextHelp')"
+                />
+              </div>
             </div>
             <div class="mt-3 flex justify-end gap-2">
               <button
@@ -327,7 +371,7 @@
               </button>
               <button
                 @click="handleEdit"
-                :disabled="!editForm.model_id || !editForm.cron_expression || updating"
+                :disabled="!editForm.model_id || !editForm.cron_expression || !isDegradationReady(editForm) || updating"
                 class="flex items-center gap-1.5 rounded-lg bg-primary-500 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-primary-600 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Icon v-if="updating" name="refresh" size="sm" class="animate-spin" :stroke-width="2" />
@@ -515,7 +559,9 @@ const editForm = reactive({
   cron_expression: '' as string,
   max_results: '100' as string,
   enabled: true,
-  auto_recover: false
+  auto_recover: false,
+  degradation_enabled: false,
+  degradation_match_text: '' as string
 })
 
 const newPlan = reactive({
@@ -523,8 +569,14 @@ const newPlan = reactive({
   cron_expression: '' as string,
   max_results: '100' as string,
   enabled: true,
-  auto_recover: false
+  auto_recover: false,
+  degradation_enabled: false,
+  degradation_match_text: '' as string
 })
+
+// 开启降智判定时匹配正文必填（后端同样拒绝空匹配正文）
+const isDegradationReady = (form: { degradation_enabled: boolean; degradation_match_text: string }) =>
+  !form.degradation_enabled || form.degradation_match_text.trim() !== ''
 
 const resetNewPlan = () => {
   newPlan.model_id = ''
@@ -532,6 +584,8 @@ const resetNewPlan = () => {
   newPlan.max_results = '100'
   newPlan.enabled = true
   newPlan.auto_recover = false
+  newPlan.degradation_enabled = false
+  newPlan.degradation_match_text = ''
 }
 
 // Load plans when dialog opens
@@ -574,7 +628,9 @@ const handleCreate = async () => {
       cron_expression: newPlan.cron_expression,
       enabled: newPlan.enabled,
       max_results: maxResults,
-      auto_recover: newPlan.auto_recover
+      auto_recover: newPlan.auto_recover,
+      degradation_enabled: newPlan.degradation_enabled,
+      degradation_match_text: newPlan.degradation_enabled ? newPlan.degradation_match_text : ''
     })
     appStore.showSuccess(t('admin.scheduledTests.createSuccess'))
     showAddForm.value = false
@@ -607,6 +663,8 @@ const startEdit = (plan: ScheduledTestPlan) => {
   editForm.max_results = String(plan.max_results)
   editForm.enabled = plan.enabled
   editForm.auto_recover = plan.auto_recover
+  editForm.degradation_enabled = plan.degradation_enabled ?? false
+  editForm.degradation_match_text = plan.degradation_match_text ?? ''
 }
 
 const cancelEdit = () => {
@@ -622,7 +680,9 @@ const handleEdit = async () => {
       cron_expression: editForm.cron_expression,
       max_results: Number(editForm.max_results) || 100,
       enabled: editForm.enabled,
-      auto_recover: editForm.auto_recover
+      auto_recover: editForm.auto_recover,
+      degradation_enabled: editForm.degradation_enabled,
+      degradation_match_text: editForm.degradation_enabled ? editForm.degradation_match_text : ''
     })
     const index = plans.value.findIndex((p) => p.id === editingPlanId.value)
     if (index !== -1) {

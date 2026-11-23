@@ -1337,6 +1337,10 @@ export default {
         label: 'Allow users to view their own error requests',
         description: 'When enabled, users can see a redacted view of their failed requests on the usage page (no internal/upstream details). Requires ops monitoring enabled to have data.',
       },
+      user_usage_account: {
+        label: 'Show account column in user usage records',
+        description: 'Off by default. When enabled, user usage records show the upstream account name and degradation badge. Admin usage records are unaffected.',
+      },
       saveSettings: 'Save Settings',
       saving: 'Saving...',
       settingsSaved: 'Settings saved successfully',

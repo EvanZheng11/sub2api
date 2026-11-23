@@ -354,6 +354,7 @@ export default {
     standardCost: '标准',
     actualCost: '实际',
     accountCost: '成本',
+    accountDegraded: '降智',
     userBilled: '用户扣费',
     accountBilled: '账号计费',
     resetNow: '现在',

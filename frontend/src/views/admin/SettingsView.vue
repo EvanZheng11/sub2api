@@ -6342,6 +6342,25 @@
                 <span class="toggle-slider"></span>
               </label>
             </div>
+            <!-- 普通用户使用记录的账号列 -->
+            <div class="flex items-center justify-between">
+              <div>
+                <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  {{ t('admin.settings.user_usage_account.label') }}
+                </label>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  {{ t('admin.settings.user_usage_account.description') }}
+                </p>
+              </div>
+              <label class="toggle">
+                <input
+                  v-model="form.show_user_usage_account"
+                  data-testid="show-user-usage-account"
+                  type="checkbox"
+                />
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
           </div>
         </div>
         </div>
@@ -10035,6 +10054,8 @@ const form = reactive<SettingsForm>({
   affiliate_enabled: false,
   // Allow user view error requests
   allow_user_view_error_requests: false,
+  // 普通用户使用记录是否展示「账号」列（默认 false）
+  show_user_usage_account: false,
 });
 
 // 人机验证 UI 状态：单卡片「总开关 + 服务商单选」，落库仍是三个独立
@@ -11768,6 +11789,7 @@ async function saveSettings() {
       // Affiliate (邀请返利) feature switch
       affiliate_enabled: form.affiliate_enabled,
       allow_user_view_error_requests: form.allow_user_view_error_requests,
+      show_user_usage_account: form.show_user_usage_account,
     };
 
     // 仅当 openai_fast_policy_settings 已成功从后端加载时才回写，

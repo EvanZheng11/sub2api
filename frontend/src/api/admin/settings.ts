@@ -759,6 +759,9 @@ export interface SystemSettings {
 
   // Allow user view error requests
   allow_user_view_error_requests: boolean;
+
+  // 普通用户使用记录是否展示「账号」列（默认 false）
+  show_user_usage_account: boolean;
 }
 
 export interface UpdateSettingsRequest {
@@ -1070,6 +1073,9 @@ export interface UpdateSettingsRequest {
   openai_fast_policy_settings?: OpenAIFastPolicySettings;
 
   allow_user_view_error_requests?: boolean;
+
+  // 普通用户使用记录是否展示「账号」列
+  show_user_usage_account?: boolean;
 }
 
 /**

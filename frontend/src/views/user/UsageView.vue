@@ -736,7 +736,15 @@ const ALWAYS_VISIBLE = ['created_at']
 const DEFAULT_HIDDEN_COLUMNS = ['user_agent']
 const HIDDEN_COLUMNS_KEY = 'user-usage-hidden-columns'
 
+// 账号列由公共设置 show_user_usage_account 控制，默认关闭（后端默认也不返回 account 字段）
+const showAccountColumn = computed(
+  () => appStore.cachedPublicSettings?.show_user_usage_account ?? false
+)
+
 const allColumns = computed<Column[]>(() => [
+  ...(showAccountColumn.value
+    ? [{ key: 'account', label: t('admin.usage.account'), sortable: false }]
+    : []),
   { key: 'api_key', label: t('usage.apiKeyFilter'), sortable: false },
   { key: 'model', label: t('usage.model'), sortable: true },
   { key: 'reasoning_effort', label: t('usage.reasoningEffort'), sortable: false },

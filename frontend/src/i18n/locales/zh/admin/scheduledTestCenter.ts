@@ -32,6 +32,14 @@ export default {
     reasoningEffortHint:
       '档位与账号测试保持一致，全部开放；「默认」不发送参数。每行的档位只作用于该行账号与模型，是否被上游接受会在创建或运行结果中体现为失败。',
     selectQuestionFirst: '请先在上方选择一道题目',
+    degradationEnabled: '是否判断降智优化优先级',
+    degradationEnabledHint:
+      '开启后，测试成功且正文与匹配文本完全相同时，该账号优先级 +10（每次命中计一次）；全部配置行共用这一设置。',
+    degradationMatchText: '降智匹配正文',
+    degradationMatchTextPlaceholder: '粘贴与降智回复完全一致的正文',
+    degradationMatchTextHint: '比对为完全相等，空白与换行也需一致；仅对成功结果生效。',
+    degradationMatchTextRequired: '开启降智判定时必须填写匹配正文',
+    degradationBadge: '降智判定',
     submit: '创建计划',
     createSuccess: '已创建 {count} 个定时计划',
     createPartial: '已创建 {success} 个计划，{failed} 个失败',

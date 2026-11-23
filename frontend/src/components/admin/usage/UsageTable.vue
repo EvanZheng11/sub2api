@@ -49,7 +49,16 @@
         </template>
 
         <template #cell-account="{ row }">
-          <span class="text-sm text-gray-900 dark:text-white">{{ row.account?.name || '-' }}</span>
+          <div class="flex items-center gap-1">
+            <span class="text-sm text-gray-900 dark:text-white">{{ row.account?.name || '-' }}</span>
+            <span
+              v-if="row.account?.degraded"
+              data-testid="account-degraded-badge"
+              class="inline-flex items-center rounded bg-amber-100 px-1 py-px text-[10px] font-medium leading-tight text-amber-700 ring-1 ring-inset ring-amber-200 dark:bg-amber-500/20 dark:text-amber-300 dark:ring-amber-500/30"
+            >
+              {{ t('usage.accountDegraded') }}
+            </span>
+          </div>
         </template>
 
         <template #cell-model="{ row }">

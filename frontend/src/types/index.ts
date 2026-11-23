@@ -289,6 +289,8 @@ export interface PublicSettings {
   allow_user_view_error_requests?: boolean
   /** True when the deployment configures MCP_PUBLIC_URL; MCP is disabled otherwise. */
   mcp_enabled?: boolean
+  /** 普通用户使用记录是否展示「账号」列；默认 false，管理员始终可见。 */
+  show_user_usage_account?: boolean
 }
 
 export interface AuthResponse {
@@ -1321,6 +1323,8 @@ export interface Account {
   } | null
   scheduler_scores?: AccountSchedulerGroupScore[] | null
   priority: number
+  // 定时测试命中降智匹配正文后置位；清除降智只清标志，不回填 priority
+  degraded?: boolean
   rate_multiplier?: number // Account billing multiplier (>=0, 0 means free)
   status: 'active' | 'inactive' | 'error'
   error_message: string | null
@@ -1896,6 +1900,8 @@ export interface UsageLog {
 export interface UsageLogAccountSummary {
   id: number
   name: string
+  // 普通用户接口仅在 show_user_usage_account 开启时返回；管理员接口始终返回
+  degraded?: boolean
 }
 
 export interface AdminUsageLog extends UsageLog {
@@ -2541,6 +2547,9 @@ export interface ScheduledTestPlan {
   // 定时测试页（按题库题目运行）新增字段：旧计划可能没有，读取时按可选处理。
   test_question_id?: number | null
   reasoning_effort?: string
+  // 降智判定：正文与匹配文本完全一致时把账号标记为降智
+  degradation_enabled?: boolean
+  degradation_match_text?: string
   // 列表接口补充的展示字段。
   account_name?: string
   question_title?: string
@@ -2600,6 +2609,8 @@ export interface CreateScheduledTestPlanRequest {
   auto_recover?: boolean
   test_question_id?: number
   reasoning_effort?: string
+  degradation_enabled?: boolean
+  degradation_match_text?: string
 }
 
 export interface UpdateScheduledTestPlanRequest {
@@ -2610,6 +2621,8 @@ export interface UpdateScheduledTestPlanRequest {
   auto_recover?: boolean
   test_question_id?: number
   reasoning_effort?: string
+  degradation_enabled?: boolean
+  degradation_match_text?: string
 }
 
 // Payment types

@@ -384,6 +384,31 @@ describe('定时测试页 - 建计划请求', () => {
     expect('reasoning_effort' in second).toBe(false)
   })
 
+  it('降智判定开关与匹配正文随建计划提交，开了但未填正文则拦下', async () => {
+    const wrapper = await mountWithQuestion()
+    await openForm(wrapper)
+    await fillRow(wrapper, 0, 10, 'gpt-5.4')
+
+    await wrapper.find('[data-testid="degradation-enabled"]').setValue(true)
+    await settle()
+    expect(wrapper.find('[data-testid="degradation-match-text"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="degradation-match-text-required"]').exists()).toBe(true)
+
+    // 未填正文时不提交
+    await submit(wrapper)
+    expect(createPlan).not.toHaveBeenCalled()
+
+    await wrapper.find('[data-testid="degradation-match-text"]').setValue('降智回复')
+    await settle()
+    await submit(wrapper)
+
+    expect(createPlan).toHaveBeenCalledTimes(1)
+    expect(createPlan.mock.calls[0][0]).toEqual(expect.objectContaining({
+      degradation_enabled: true,
+      degradation_match_text: '降智回复'
+    }))
+  })
+
   it('换账号立刻清空该行模型，且不影响其它行', async () => {
     const wrapper = await mountWithQuestion()
     await openForm(wrapper)
