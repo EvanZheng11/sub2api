@@ -193,6 +193,7 @@ export function validatePlanRows(
  */
 export interface ScheduledResultViewModel {
   id: number
+  question_prompt?: string
   status: string
   response_text: string
   error_message: string
@@ -215,6 +216,7 @@ export function adaptScheduledResult(
 ): ScheduledResultViewModel {
   return {
     id: result.id,
+    question_prompt: result.question_prompt,
     status: result.status ?? '',
     response_text: result.response_text ?? '',
     error_message: result.error_message ?? '',

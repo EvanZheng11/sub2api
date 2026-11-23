@@ -25,6 +25,15 @@
         </div>
       </dl>
 
+      <section class="space-y-2">
+        <h4 class="text-sm font-medium text-gray-700 dark:text-gray-200">测试题提示词</h4>
+        <pre
+          v-if="result.question_prompt?.trim()"
+          class="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-gray-50 p-3 text-sm text-gray-900 dark:bg-dark-900/60 dark:text-gray-100"
+        >{{ result.question_prompt }}</pre>
+        <p v-else class="text-sm text-gray-500 dark:text-dark-400">本次结果未记录提示词</p>
+      </section>
+
       <!-- 错误信息 -->
       <section v-if="hasError" class="detail-error space-y-2">
         <h4 class="text-sm font-medium text-red-600 dark:text-red-400">错误信息</h4>

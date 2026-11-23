@@ -9,6 +9,7 @@ export interface ScheduledResultMedia {
 
 export interface ScheduledResultView {
   id: number
+  question_prompt?: string
   status: string
   response_text: string
   error_message: string

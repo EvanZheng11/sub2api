@@ -2566,6 +2566,7 @@ export interface ScheduledTestResultMedia {
 
 export interface ScheduledTestResult {
   id: number
+  question_prompt?: string
   plan_id: number
   status: string
   response_text: string
