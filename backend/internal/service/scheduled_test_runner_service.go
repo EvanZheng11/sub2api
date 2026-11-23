@@ -190,7 +190,7 @@ func (s *ScheduledTestRunnerService) runClaimedCronPlan(ctx context.Context, pla
 
 // 两种入口共用执行、独立保存 context 与 autoRecover；上游测试失败由 result 表达。
 func (s *ScheduledTestRunnerService) executePlan(ctx context.Context, plan *ScheduledTestPlan, automatic bool) (*ScheduledTestResult, error) {
-	result, err := s.accountTestSvc.RunScheduledTest(ctx, plan)
+	result, err := s.accountTestSvc.runScheduledTest(ctx, plan, automatic)
 	if err != nil || result == nil {
 		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] plan=%d stage=execute failed error_type=%T", plan.ID, err)
 		return nil, errScheduledTestExecute

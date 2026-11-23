@@ -146,6 +146,10 @@ func scheduledQuestionMode(q *TestQuestion) string {
 
 // RunScheduledTest 使用服务器题库提示词，不写入每题仅保留 20 条的普通测试历史。
 func (s *AccountTestService) RunScheduledTest(ctx context.Context, plan *ScheduledTestPlan) (*ScheduledTestResult, error) {
+	return s.runScheduledTest(ctx, plan, true)
+}
+
+func (s *AccountTestService) runScheduledTest(ctx context.Context, plan *ScheduledTestPlan, automatic bool) (*ScheduledTestResult, error) {
 	started := time.Now()
 	result := &ScheduledTestResult{ModelID: plan.ModelID, ReasoningEffort: plan.ReasoningEffort,
 		AccountName: plan.AccountName, Status: TestRecordStatusFailed, StartedAt: started, Media: []ScheduledTestMedia{}}
@@ -193,7 +197,7 @@ func (s *AccountTestService) RunScheduledTest(ctx context.Context, plan *Schedul
 	capture := &scheduledTestCapture{
 		recorder: newAccountTestRecorder(TestRecordInput{}, started),
 		media:    []ScheduledTestMedia{}, account: account,
-		requireCompleteAnswer: plan.DegradationEnabled && plan.DegradationOnMismatch,
+		requireCompleteAnswer: automatic && !account.Degraded && plan.DegradationEnabled && plan.DegradationOnMismatch,
 	}
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest("POST", "/internal/scheduled-test", nil).WithContext(ctx)
