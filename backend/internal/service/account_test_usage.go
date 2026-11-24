@@ -157,6 +157,10 @@ func (s *accountTestUsageSession) finish(ctx context.Context) error {
 			continue
 		}
 		cost, err := s.billing.calculate(ctx, r)
+		if errors.Is(err, ErrModelPricingUnavailable) {
+			// 缺价不影响测试结果，也不新增扣费账目。
+			continue
+		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("测试模型 %s 无法计价: %w", r.model, err))
 			continue
@@ -236,7 +240,7 @@ func validateAccountTestUsageRequest(req *http.Request) error {
 	if r.model == "" {
 		return errors.New("测试请求缺少可计价模型，已停止调用上游")
 	}
-	if _, err := session.billing.calculate(req.Context(), r); err != nil {
+	if _, err := session.billing.calculate(req.Context(), r); err != nil && !errors.Is(err, ErrModelPricingUnavailable) {
 		return fmt.Errorf("测试模型 %s 无法计价，已停止调用上游: %w", r.model, err)
 	}
 	return nil

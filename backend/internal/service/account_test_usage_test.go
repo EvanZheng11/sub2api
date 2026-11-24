@@ -327,13 +327,6 @@ func TestAccountTestUsageCompletionWaitsForLedger(t *testing.T) {
 	c, rec := newTestContext()
 	require.ErrorContains(t, svc.TestAccountConnection(c, 1, "deepseek-chat", "", ""), "ledger unavailable")
 	require.NotContains(t, rec.Body.String(), `"success":true`)
-
-	ledger := &accountTestBillingStub{pricing: NewBillingService(nil, nil)}
-	svc, upstream := adaptiveCNAccountTestService(account, resp())
-	svc.testBilling = ledger
-	c, _ = newTestContext()
-	require.ErrorContains(t, svc.TestAccountConnection(c, 1, "definitely-unpriced-test-model", "", ""), "已停止调用上游")
-	require.Empty(t, upstream.requests)
 }
 
 func TestAccountTestUsageRefusesUnavailableBilling(t *testing.T) {

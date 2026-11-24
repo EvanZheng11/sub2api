@@ -69,18 +69,42 @@ func TestAccountTestUsagePrefixedChatEntry(t *testing.T) {
 	require.Positive(t, log.ActualCost)
 }
 
-func TestAccountTestUsagePrefixedUnknownStillRejected(t *testing.T) {
+func TestAccountTestUsagePrefixedUnknownSkipsBilling(t *testing.T) {
+	const model = "workbuddy/completely-unpriced-model"
 	billing := &accountTestBilling{pricing: NewBillingService(nil, nil)}
-	_, err := billing.calculate(context.Background(), &accountTestUsageRequest{model: "workbuddy/completely-unpriced-model"})
+	_, err := billing.calculate(context.Background(), &accountTestUsageRequest{model: model})
 	require.ErrorIs(t, err, ErrModelPricingUnavailable)
 	account := adaptiveCNAccountTestAccount(1, PlatformDeepseek)
 	account.Credentials["api_protocol"] = APIProtocolChatCompletions
-	svc, upstream := adaptiveCNAccountTestService(account)
+	response := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader("data: {\"choices\":[{\"delta\":{\"content\":\"reply from upstream\"}}]}\n\ndata: {\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}\n\ndata: [DONE]\n\n"))}
+	svc, upstream := adaptiveCNAccountTestService(account, response)
 	ledger := &prefixedTestLedger{accountTestBilling: billing}
 	svc.testBilling = ledger
-	c, _ := newTestContext()
-	require.ErrorContains(t, svc.TestAccountConnection(c, 1, "workbuddy/completely-unpriced-model", "hi", AccountTestModeDefault), "已停止调用上游")
-	require.Empty(t, upstream.requests)
+	writer := &usageTestHistoryWriter{}
+	svc.testQuestions = usageTestQuestionLookup{}
+	svc.testRecordWriter = writer
+	c, w := newTestContext()
+	require.NoError(t, svc.TestAccountConnection(c, account.ID, model, "hi", AccountTestModeDefault, AccountTestOptions{TestQuestionID: 7}))
+	require.Len(t, upstream.requests, 1)
+	require.Equal(t, model, gjson.GetBytes(upstream.bodies[0], "model").String())
+	require.Contains(t, w.Body.String(), "reply from upstream")
+	require.Contains(t, w.Body.String(), `"success":true`)
+	require.NotContains(t, w.Body.String(), `"type":"error"`)
+	require.Equal(t, TestRecordStatusSuccess, writer.input.Status)
+	require.Empty(t, ledger.logs)
+}
+
+func TestAccountTestUsageUnpricedUpstreamFailureStillReported(t *testing.T) {
+	account := adaptiveCNAccountTestAccount(1, PlatformDeepseek)
+	account.Credentials["api_protocol"] = APIProtocolChatCompletions
+	svc, upstream := adaptiveCNAccountTestService(account, newJSONResponse(http.StatusBadRequest, `{"error":{"message":"model rejected by upstream"}}`))
+	ledger := &prefixedTestLedger{accountTestBilling: &accountTestBilling{pricing: NewBillingService(nil, nil)}}
+	svc.testBilling = ledger
+	c, w := newTestContext()
+	require.ErrorContains(t, svc.TestAccountConnection(c, account.ID, "workbuddy/completely-unpriced-model", "hi", AccountTestModeDefault), "model rejected by upstream")
+	require.Len(t, upstream.requests, 1)
+	require.Contains(t, w.Body.String(), `"type":"error"`)
+	require.NotContains(t, w.Body.String(), `"success":true`)
 	require.Empty(t, ledger.logs)
 }
 
