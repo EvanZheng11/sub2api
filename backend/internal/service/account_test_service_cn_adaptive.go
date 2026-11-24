@@ -45,7 +45,7 @@ func (s *AccountTestService) testCNProviderAdaptiveConnection(c *gin.Context, ac
 		return err
 	}
 
-	// 历史正文仍合并显示，错答判断按端点保留正文边界。
+	// 历史正文仍合并显示，降智判断按端点保留正文边界。
 	capture := scheduledTestAnswerCapture(c)
 	if account.providerSupportsProtocol(APIProtocolAnthropic) {
 		if capture != nil {

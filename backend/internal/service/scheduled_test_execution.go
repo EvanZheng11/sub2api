@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/util/logredact"
 	"github.com/gin-gonic/gin"
 )
@@ -42,15 +43,16 @@ func scheduledTestRequiresCompleteAnswer(c *gin.Context) bool {
 	return scheduledTestAnswerCapture(c) != nil
 }
 
-func (r *scheduledTestCapture) answerMismatch(text, expected string) bool {
+// 多端点的历史正文合并展示，但任一端点独立满足触发条件即可降智。
+func (r *scheduledTestCapture) matchesDegradationCondition(text string, match func(string) bool, onMismatch bool) bool {
 	start := 0
 	for _, end := range r.answerEnds {
-		if text[start:end] != expected {
+		if match(text[start:end]) != onMismatch {
 			return true
 		}
 		start = end
 	}
-	return text[start:] != expected
+	return match(text[start:]) != onMismatch
 }
 
 func (r *scheduledTestCapture) capture(event TestEvent) {
@@ -180,7 +182,6 @@ func (s *AccountTestService) runScheduledTest(ctx context.Context, plan *Schedul
 		return finishError(fmt.Errorf("账号不存在"))
 	}
 	result.AccountName = account.Name
-	result.accountAlreadyDegraded = account.Degraded
 	if question != nil {
 		if err := validateScheduledQuestionModel(account, plan.ModelID, question); err != nil {
 			return finishError(err)
@@ -194,10 +195,17 @@ func (s *AccountTestService) runScheduledTest(ctx context.Context, plan *Schedul
 		return finishError(err)
 	}
 	result.ReasoningEffort = effort
+	var match func(string) bool
+	if automatic && !account.Degraded && plan.DegradationEnabled {
+		match, err = scheduledTestDegradationMatcher(plan.DegradationMatchMode, plan.DegradationMatchText, true)
+		if err != nil {
+			logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] plan=%d 降智规则无效，跳过判断: %v", plan.ID, err)
+		}
+	}
 	capture := &scheduledTestCapture{
 		recorder: newAccountTestRecorder(TestRecordInput{}, started),
 		media:    []ScheduledTestMedia{}, account: account,
-		requireCompleteAnswer: automatic && !account.Degraded && plan.DegradationEnabled && plan.DegradationOnMismatch,
+		requireCompleteAnswer: match != nil,
 	}
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest("POST", "/internal/scheduled-test", nil).WithContext(ctx)
@@ -218,8 +226,8 @@ func (s *AccountTestService) runScheduledTest(ctx context.Context, plan *Schedul
 		}
 		result.ErrorMessage += "结果未完整保存：正文超过 64 KiB，或媒体不是支持的内联格式/超过存储限制；仅保留可安全保存的部分。"
 	}
-	if capture.requireCompleteAnswer && result.Status == TestRecordStatusSuccess {
-		result.answerMismatch = capture.answerMismatch(result.ResponseText, plan.DegradationMatchText)
+	if match != nil && result.Status == TestRecordStatusSuccess {
+		result.shouldDegrade = capture.matchesDegradationCondition(result.ResponseText, match, plan.DegradationOnMismatch)
 	}
 	// 保留计划选择的模型标识供过滤；仅旧空模型探测记录实际默认模型。
 	if result.ModelID == "" && capture.model != "" {

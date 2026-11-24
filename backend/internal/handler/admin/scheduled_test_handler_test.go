@@ -34,7 +34,8 @@ func (r *scheduledHandlerPlans) Update(_ context.Context, p *service.ScheduledTe
 	return p, nil
 }
 func (r *scheduledHandlerPlans) GetByID(context.Context, int64) (*service.ScheduledTestPlan, error) {
-	return r.plan, nil
+	p := *r.plan
+	return &p, nil
 }
 func (r *scheduledHandlerPlans) List(_ context.Context, id *int64) ([]*service.ScheduledTestPlan, error) {
 	r.filter = id
@@ -91,8 +92,9 @@ func TestScheduledHandlerContract(t *testing.T) {
 	w := call("POST", "/plans", `{"account_id":1,"model_id":"gpt-5.4","test_question_id":2,"reasoning_effort":"high","cron_expression":"*/5 * * * *","degradation_enabled":true,"degradation_match_text":" 正文\n"}`)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Equal(t, int64(2), *plans.plan.TestQuestionID)
+	require.Contains(t, w.Body.String(), `"degradation_match_mode":"contains"`)
 	require.Contains(t, w.Body.String(), `"degradation_on_mismatch":false`)
-	w = call("PUT", "/plans/1", `{"degradation_on_mismatch":true}`)
+	w = call("PUT", "/plans/1", `{"degradation_on_mismatch":true,"degradation_match_mode":"regex"}`)
 	require.Equal(t, 200, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), `"degradation_on_mismatch":true`)
 	w = call("GET", "/plans?test_question_id=2", "")
@@ -104,10 +106,12 @@ func TestScheduledHandlerContract(t *testing.T) {
 	require.Equal(t, "题目", list[0].QuestionTitle)
 	require.True(t, list[0].DegradationEnabled)
 	require.True(t, list[0].DegradationOnMismatch)
+	require.Equal(t, "regex", list[0].DegradationMatchMode)
 	require.Equal(t, " 正文\n", list[0].DegradationMatchText)
 	w = call("GET", "/accounts/1/plans", "")
 	require.Equal(t, 200, w.Code)
 	require.Contains(t, w.Body.String(), `"degradation_on_mismatch":true`)
+	require.Contains(t, w.Body.String(), `"degradation_match_mode":"regex"`)
 	w = call("PUT", "/plans/1", `{"reasoning_effort":"","enabled":false}`)
 	require.Equal(t, 200, w.Code, w.Body.String())
 	require.Empty(t, plans.plan.ReasoningEffort)
@@ -115,7 +119,24 @@ func TestScheduledHandlerContract(t *testing.T) {
 	require.NotNil(t, plans.plan.TestQuestionID)
 	require.True(t, plans.plan.DegradationEnabled)
 	require.True(t, plans.plan.DegradationOnMismatch)
+	require.Equal(t, "regex", plans.plan.DegradationMatchMode)
 	require.Equal(t, " 正文\n", plans.plan.DegradationMatchText)
+	for _, tc := range []struct{ body, message string }{
+		{`{"degradation_match_mode":"exact"}`, "仅支持 contains 或 regex"},
+		{`{"degradation_match_mode":""}`, "仅支持 contains 或 regex"},
+		{`{"degradation_match_mode":null}`, "仅支持 contains 或 regex"},
+		{`{"degradation_match_mode":21}`, "仅支持 contains 或 regex"},
+		{`{"degradation_match_text":""}`, "必须填写匹配规则"},
+		{`{"degradation_match_text":"("}`, "不是有效的 Go RE2 正则表达式"},
+		{`{"degradation_match_text":"(?=21)"}`, "不是有效的 Go RE2 正则表达式"},
+		{`{"degradation_match_text":"` + strings.Repeat("a", (64<<10)+1) + `"}`, "不能超过 64 KiB"},
+	} {
+		w = call("PUT", "/plans/1", tc.body)
+		require.Equal(t, 400, w.Code, w.Body.String())
+		require.Contains(t, w.Body.String(), tc.message)
+		require.Equal(t, "regex", plans.plan.DegradationMatchMode)
+		require.Equal(t, " 正文\n", plans.plan.DegradationMatchText)
+	}
 	w = call("PUT", "/plans/1", `{"degradation_enabled":false,"degradation_match_text":"","degradation_on_mismatch":false}`)
 	require.Equal(t, 200, w.Code, w.Body.String())
 	require.False(t, plans.plan.DegradationEnabled)
@@ -134,9 +155,15 @@ func TestScheduledHandlerContract(t *testing.T) {
 	}
 	w = call("POST", "/plans", `{"account_id":1,"cron_expression":"bad"}`)
 	require.Equal(t, 400, w.Code)
+	w = call("POST", "/plans", `{"account_id":1,"cron_expression":"*/5 * * * *","degradation_match_mode":"regex","degradation_match_text":"["}`)
+	require.Equal(t, 400, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "不是有效的 Go RE2 正则表达式")
 	w = call("POST", "/plans", `{"account_id":1,"cron_expression":"*/5 * * * *","degradation_enabled":true,"degradation_match_text":"21","degradation_on_mismatch":true}`)
 	require.Equal(t, 200, w.Code, w.Body.String())
 	require.True(t, plans.plan.DegradationOnMismatch)
+	w = call("POST", "/plans", `{"account_id":1,"cron_expression":"*/5 * * * *","degradation_enabled":true,"degradation_match_mode":"regex","degradation_match_text":"^21$"}`)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `"degradation_match_mode":"regex"`)
 	w = call("DELETE", "/plans/1", "")
 	require.Equal(t, 200, w.Code)
 	require.Nil(t, plans.plan)

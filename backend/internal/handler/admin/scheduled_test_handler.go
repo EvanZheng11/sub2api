@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
@@ -60,30 +61,32 @@ func (h *ScheduledTestHandler) GetRun(c *gin.Context) {
 }
 
 type createScheduledTestPlanRequest struct {
-	TestQuestionID        *int64 `json:"test_question_id"`
-	ReasoningEffort       string `json:"reasoning_effort"`
-	AccountID             int64  `json:"account_id" binding:"required"`
-	ModelID               string `json:"model_id"`
-	CronExpression        string `json:"cron_expression" binding:"required"`
-	Enabled               *bool  `json:"enabled"`
-	MaxResults            int    `json:"max_results"`
-	AutoRecover           *bool  `json:"auto_recover"`
-	DegradationEnabled    bool   `json:"degradation_enabled"`
-	DegradationMatchText  string `json:"degradation_match_text"`
-	DegradationOnMismatch bool   `json:"degradation_on_mismatch"`
+	TestQuestionID        *int64          `json:"test_question_id"`
+	ReasoningEffort       string          `json:"reasoning_effort"`
+	AccountID             int64           `json:"account_id" binding:"required"`
+	ModelID               string          `json:"model_id"`
+	CronExpression        string          `json:"cron_expression" binding:"required"`
+	Enabled               *bool           `json:"enabled"`
+	MaxResults            int             `json:"max_results"`
+	AutoRecover           *bool           `json:"auto_recover"`
+	DegradationEnabled    bool            `json:"degradation_enabled"`
+	DegradationMatchText  string          `json:"degradation_match_text"`
+	DegradationMatchMode  json.RawMessage `json:"degradation_match_mode"`
+	DegradationOnMismatch bool            `json:"degradation_on_mismatch"`
 }
 
 type updateScheduledTestPlanRequest struct {
-	TestQuestionID        *int64  `json:"test_question_id"`
-	ReasoningEffort       *string `json:"reasoning_effort"`
-	ModelID               string  `json:"model_id"`
-	CronExpression        string  `json:"cron_expression"`
-	Enabled               *bool   `json:"enabled"`
-	MaxResults            int     `json:"max_results"`
-	AutoRecover           *bool   `json:"auto_recover"`
-	DegradationEnabled    *bool   `json:"degradation_enabled"`
-	DegradationMatchText  *string `json:"degradation_match_text"`
-	DegradationOnMismatch *bool   `json:"degradation_on_mismatch"`
+	TestQuestionID        *int64          `json:"test_question_id"`
+	ReasoningEffort       *string         `json:"reasoning_effort"`
+	ModelID               string          `json:"model_id"`
+	CronExpression        string          `json:"cron_expression"`
+	Enabled               *bool           `json:"enabled"`
+	MaxResults            int             `json:"max_results"`
+	AutoRecover           *bool           `json:"auto_recover"`
+	DegradationEnabled    *bool           `json:"degradation_enabled"`
+	DegradationMatchText  *string         `json:"degradation_match_text"`
+	DegradationMatchMode  json.RawMessage `json:"degradation_match_mode"`
+	DegradationOnMismatch *bool           `json:"degradation_on_mismatch"`
 }
 
 // List 供管理员查询计划及降级配置，可按题库 ID 筛选。
@@ -123,6 +126,7 @@ func (h *ScheduledTestHandler) list(c *gin.Context, includeDegradation bool) {
 		*service.ScheduledTestPlan
 		DegradationEnabled    *bool   `json:"degradation_enabled,omitempty"`
 		DegradationMatchText  *string `json:"degradation_match_text,omitempty"`
+		DegradationMatchMode  *string `json:"degradation_match_mode,omitempty"`
 		DegradationOnMismatch *bool   `json:"degradation_on_mismatch,omitempty"`
 	}
 	items := make([]readonlyPlan, 0, len(plans))
@@ -167,6 +171,9 @@ func (h *ScheduledTestHandler) Create(c *gin.Context) {
 		DegradationEnabled:    req.DegradationEnabled,
 		DegradationMatchText:  req.DegradationMatchText,
 		DegradationOnMismatch: req.DegradationOnMismatch,
+	}
+	if !applyScheduledTestMatchMode(c, plan, req.DegradationMatchMode) {
+		return
 	}
 	if req.Enabled != nil {
 		plan.Enabled = *req.Enabled
@@ -237,6 +244,9 @@ func (h *ScheduledTestHandler) Update(c *gin.Context) {
 	if req.DegradationOnMismatch != nil {
 		existing.DegradationOnMismatch = *req.DegradationOnMismatch
 	}
+	if !applyScheduledTestMatchMode(c, existing, req.DegradationMatchMode) {
+		return
+	}
 
 	updated, err := h.scheduledTestSvc.UpdatePlan(c.Request.Context(), existing)
 	if err != nil {
@@ -244,6 +254,19 @@ func (h *ScheduledTestHandler) Update(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, updated)
+}
+
+func applyScheduledTestMatchMode(c *gin.Context, plan *service.ScheduledTestPlan, raw json.RawMessage) bool {
+	if raw == nil {
+		return true
+	}
+	var mode string
+	if err := json.Unmarshal(raw, &mode); err != nil || mode == "" {
+		response.BadRequest(c, "degradation_match_mode 仅支持 contains 或 regex")
+		return false
+	}
+	plan.DegradationMatchMode = mode
+	return true
 }
 
 // Delete DELETE /admin/scheduled-test-plans/:id

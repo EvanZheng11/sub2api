@@ -20,6 +20,7 @@ type ScheduledTestPlan struct {
 	AutoRecover           bool       `json:"auto_recover"`
 	DegradationEnabled    bool       `json:"degradation_enabled"`
 	DegradationMatchText  string     `json:"degradation_match_text"`
+	DegradationMatchMode  string     `json:"degradation_match_mode"`
 	DegradationOnMismatch bool       `json:"degradation_on_mismatch"`
 	LastRunAt             *time.Time `json:"last_run_at"`
 	NextRunAt             *time.Time `json:"next_run_at"`
@@ -29,25 +30,24 @@ type ScheduledTestPlan struct {
 
 // ScheduledTestResult represents a single test execution result.
 type ScheduledTestResult struct {
-	accountAlreadyDegraded bool // 本轮开始时的状态，仅供调度器使用。
-	answerMismatch         bool
-	ModelID                string               `json:"model_id"`
-	ReasoningEffort        string               `json:"reasoning_effort"`
-	TestQuestionID         *int64               `json:"test_question_id,omitempty"`
-	QuestionTitle          string               `json:"question_title"`
-	QuestionPrompt         string               `json:"question_prompt"`
-	QuestionType           string               `json:"question_type"`
-	AccountName            string               `json:"account_name"`
-	Media                  []ScheduledTestMedia `json:"media"`
-	ID                     int64                `json:"id"`
-	PlanID                 int64                `json:"plan_id"`
-	Status                 string               `json:"status"`
-	ResponseText           string               `json:"response_text"`
-	ErrorMessage           string               `json:"error_message"`
-	LatencyMs              int64                `json:"latency_ms"`
-	StartedAt              time.Time            `json:"started_at"`
-	FinishedAt             time.Time            `json:"finished_at"`
-	CreatedAt              time.Time            `json:"created_at"`
+	shouldDegrade   bool                 // 仅供调度器在成功保存结果后执行。
+	ModelID         string               `json:"model_id"`
+	ReasoningEffort string               `json:"reasoning_effort"`
+	TestQuestionID  *int64               `json:"test_question_id,omitempty"`
+	QuestionTitle   string               `json:"question_title"`
+	QuestionPrompt  string               `json:"question_prompt"`
+	QuestionType    string               `json:"question_type"`
+	AccountName     string               `json:"account_name"`
+	Media           []ScheduledTestMedia `json:"media"`
+	ID              int64                `json:"id"`
+	PlanID          int64                `json:"plan_id"`
+	Status          string               `json:"status"`
+	ResponseText    string               `json:"response_text"`
+	ErrorMessage    string               `json:"error_message"`
+	LatencyMs       int64                `json:"latency_ms"`
+	StartedAt       time.Time            `json:"started_at"`
+	FinishedAt      time.Time            `json:"finished_at"`
+	CreatedAt       time.Time            `json:"created_at"`
 }
 
 // ScheduledTestMedia 只保存受限的内联媒体，不依赖题库历史文件。

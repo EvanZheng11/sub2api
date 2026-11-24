@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"regexp/syntax"
 	"strings"
 	"time"
 	"unicode"
@@ -11,6 +13,35 @@ import (
 )
 
 var scheduledTestCronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
+
+const scheduledTestDegradationMatchContains = "contains"
+
+func scheduledTestDegradationMatcher(mode, rule string, enabled bool) (func(string) bool, error) {
+	if mode != scheduledTestDegradationMatchContains && mode != "regex" {
+		return nil, fmt.Errorf("degradation_match_mode 仅支持 contains 或 regex")
+	}
+	if rule == "" {
+		if enabled {
+			return nil, fmt.Errorf("启用自动降智时必须填写匹配规则")
+		}
+		return nil, nil
+	}
+	if len(rule) > maxTestRecordResponseBytes || strings.ContainsRune(rule, 0) {
+		return nil, fmt.Errorf("匹配规则不能超过 64 KiB 或包含空字符")
+	}
+	if mode == "regex" {
+		re, err := regexp.Compile(rule)
+		if err != nil {
+			// 只返回错误类别，避免回显整条规则。
+			if syntaxErr, ok := err.(*syntax.Error); ok {
+				return nil, fmt.Errorf("匹配规则不是有效的 Go RE2 正则表达式：%s", syntaxErr.Code)
+			}
+			return nil, fmt.Errorf("匹配规则不是有效的 Go RE2 正则表达式")
+		}
+		return re.MatchString, nil
+	}
+	return func(text string) bool { return strings.Contains(text, rule) }, nil
+}
 
 // ScheduledTestService provides CRUD operations for scheduled test plans and results.
 type ScheduledTestService struct {
@@ -119,11 +150,11 @@ func (s *ScheduledTestService) validatePlan(ctx context.Context, plan *Scheduled
 	if plan.AccountID <= 0 || plan.MaxResults < 0 || plan.MaxResults > 1000 {
 		return fmt.Errorf("账号或结果保留数量无效（最多 1000 条）")
 	}
-	if plan.DegradationEnabled && plan.DegradationMatchText == "" {
-		return fmt.Errorf("启用自动降级时必须填写匹配正文")
+	if plan.DegradationMatchMode == "" {
+		plan.DegradationMatchMode = scheduledTestDegradationMatchContains
 	}
-	if len(plan.DegradationMatchText) > maxTestRecordResponseBytes || strings.ContainsRune(plan.DegradationMatchText, 0) {
-		return fmt.Errorf("匹配正文不能超过 64 KiB 或包含空字符")
+	if _, err := scheduledTestDegradationMatcher(plan.DegradationMatchMode, plan.DegradationMatchText, plan.DegradationEnabled); err != nil {
+		return err
 	}
 	plan.ModelID = strings.TrimSpace(plan.ModelID)
 	if len(plan.ModelID) > 100 || strings.ContainsFunc(plan.ModelID, unicode.IsControl) || strings.ContainsAny(plan.ModelID, " \t") {

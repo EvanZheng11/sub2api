@@ -149,32 +149,37 @@ func (r *scheduledDegradationRepo) DegradeAccountOnce(_ context.Context, id int6
 	return true, nil
 }
 
-func TestScheduledDegradationRequiresAutomaticSuccessfulExactBody(t *testing.T) {
-	const matchingBody = " 正文\n"
+func TestScheduledDegradationRequiresAutomaticSuccessfulBody(t *testing.T) {
+	const matchingBody = " 正文 Answer\n"
+	const completed = "data: {\"type\":\"response.completed\"}\n\n"
+	const incomplete = "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"incomplete\"}}\n\n"
 	for _, tc := range []struct {
-		name, match        string
-		enabled, manual    bool
-		failed, wantChange bool
-		alreadyDegraded    bool
+		name, mode, match, terminal string
+		disabled, manual            bool
+		failed, wantChange          bool
+		alreadyDegraded             bool
 	}{
-		{name: "自动执行完整匹配", match: matchingBody, enabled: true, wantChange: true},
-		{name: "带标记只保存正常测试结果", match: matchingBody, enabled: true, alreadyDegraded: true},
-		{name: "手动执行完整匹配", match: matchingBody, enabled: true, manual: true},
-		{name: "关闭降级仍保存结果", match: matchingBody},
-		{name: "空匹配未启用", enabled: true},
-		{name: "不能忽略首尾空白", match: "正文", enabled: true},
-		{name: "不能匹配正文前缀", match: " 正文", enabled: true},
-		{name: "不能把思考算入正文", match: "思考" + matchingBody, enabled: true},
-		{name: "失败时正文相同也不降级", match: matchingBody, enabled: true, failed: true},
+		{name: "contains 命中原文子串且允许跨流块", match: "正文", terminal: completed, wantChange: true},
+		{name: "contains 未命中区分大小写", match: "answer", terminal: completed},
+		{name: "contains 未命中不会去空格", match: "  正文", terminal: completed},
+		{name: "regex 命中", mode: "regex", match: `^ 正文 [A-Z][a-z]+\n$`, terminal: completed, wantChange: true},
+		{name: "regex 未命中", mode: "regex", match: `^正文`, terminal: completed},
+		{name: "不能把思考算入正文", match: "思考", terminal: completed},
+		{name: "手动执行保留原测试行为且不匹配", match: "正文", terminal: incomplete, manual: true},
+		{name: "已标记保留原测试行为且不匹配", match: "正文", terminal: incomplete, alreadyDegraded: true},
+		{name: "关闭降智保留原测试行为且不匹配", match: "正文", terminal: incomplete, disabled: true},
+		{name: "不完整回答命中也不降智", match: "正文", failed: true},
+		{name: "结束事件标记不完整也不降智", match: "正文", terminal: incomplete, failed: true},
+		{name: "上游报错但正则命中也不降智", mode: "regex", match: "正文", failed: true,
+			terminal: "data: {\"type\":\"error\",\"error\":{\"message\":\"上游失败\"}}\n\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stream := "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"思考\"}\n\n" +
 				"data: {\"type\":\"response.output_text.delta\",\"delta\":\" 正\"}\n\n" +
-				"data: {\"type\":\"response.output_text.delta\",\"delta\":\"文\\n\"}\n\n"
-			if !tc.failed {
-				stream += "data: {\"type\":\"response.completed\"}\n\n"
-			} else {
-				stream += "data: {\"type\":\"error\",\"error\":{\"message\":\"上游失败\"}}\n\n"
+				"data: {\"type\":\"response.output_text.delta\",\"delta\":\"文 Answer\\n\"}\n\n" + tc.terminal
+			matchMode := tc.mode
+			if matchMode == "" {
+				matchMode = scheduledTestDegradationMatchContains
 			}
 			account := reasoningTestOpenAIAccount()
 			account.Degraded = tc.alreadyDegraded
@@ -185,7 +190,7 @@ func TestScheduledDegradationRequiresAutomaticSuccessfulExactBody(t *testing.T) 
 			repo := &scheduledDegradationRepo{AccountRepository: svc.accountRepo}
 			svc.accountRepo = repo
 			plan := &ScheduledTestPlan{ID: 1, AccountID: account.ID, ModelID: "gpt-5.4", CronExpression: "* * * * *",
-				Enabled: true, MaxResults: 50, DegradationEnabled: tc.enabled, DegradationMatchText: tc.match}
+				Enabled: true, MaxResults: 50, DegradationEnabled: !tc.disabled, DegradationMatchMode: matchMode, DegradationMatchText: tc.match}
 			plans := &manualPlansStub{plans: map[int64]*ScheduledTestPlan{plan.ID: plan}, locked: map[int64]bool{}}
 			results := &scheduledResultStub{}
 			runner := NewScheduledTestRunnerService(plans, NewScheduledTestService(plans, results, svc), svc, nil, nil)
@@ -217,11 +222,15 @@ func TestScheduledDegradationOnMismatch(t *testing.T) {
 	const completed = "data: {\"type\":\"response.completed\"}\n\n"
 	for _, tc := range []struct {
 		name, text, terminal, failure string
+		mode, rule                    string
 		manual, degraded, disabled    bool
 		wantDegrade, unauthorized     bool
 	}{
 		{name: "正确答案", text: "21", terminal: completed},
 		{name: "错误答案", text: "29", terminal: completed, wantDegrade: true},
+		{name: "正确答案含前缀", text: "答案是21", terminal: completed},
+		{name: "regex 命中", mode: "regex", rule: `^答案是\d+$`, text: "答案是21", terminal: completed},
+		{name: "regex 未命中", mode: "regex", rule: `^21$`, text: "29", terminal: completed, wantDegrade: true},
 		{name: "手动执行", text: "29", terminal: completed, manual: true},
 		{name: "跳过已标记", text: "29", terminal: completed, degraded: true},
 		{name: "总开关关闭", text: "29", terminal: completed, disabled: true},
@@ -232,6 +241,10 @@ func TestScheduledDegradationOnMismatch(t *testing.T) {
 		{name: "保存正文被截断", text: strings.Repeat("x", maxTestRecordResponseBytes+1), terminal: completed, failure: "结果未完整保存"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			mode, rule := tc.mode, tc.rule
+			if mode == "" {
+				mode, rule = scheduledTestDegradationMatchContains, "21"
+			}
 			stream := "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"thinking\"}\n\n" +
 				fmt.Sprintf("data: {\"type\":\"response.output_text.delta\",\"delta\":%q}\n\n", tc.text) + tc.terminal
 			resp := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"text/event-stream"}},
@@ -249,7 +262,7 @@ func TestScheduledDegradationOnMismatch(t *testing.T) {
 			svc.accountRepo = repo
 			plan := &ScheduledTestPlan{ID: 1, AccountID: account.ID, ModelID: "gpt-5.4", CronExpression: "* * * * *",
 				TestQuestionID: &q.ID, Enabled: true, MaxResults: 50, DegradationEnabled: !tc.disabled,
-				DegradationMatchText: "21", DegradationOnMismatch: true}
+				DegradationMatchMode: mode, DegradationMatchText: rule, DegradationOnMismatch: true}
 			plans := &manualPlansStub{plans: map[int64]*ScheduledTestPlan{plan.ID: plan}, locked: map[int64]bool{}}
 			results := &scheduledResultStub{}
 			runner := NewScheduledTestRunnerService(plans, NewScheduledTestService(plans, results, svc), svc, nil, nil)
@@ -325,13 +338,16 @@ func TestScheduledMismatchRequiresCompleteProtocolAnswer(t *testing.T) {
 	}
 }
 
-func TestScheduledMismatchComparesAdaptiveAnswersSeparately(t *testing.T) {
+func TestScheduledDegradationComparesAdaptiveAnswersSeparately(t *testing.T) {
 	for _, tc := range []struct {
-		name, last string
-		want       bool
+		name, last, mode, rule string
+		onMismatch, want       bool
 	}{
-		{"全答对", "21", false},
-		{"一个答错", "29", true},
+		{"全答对", "21", "contains", "21", true, false},
+		{"一个答错", "29", "contains", "21", true, true},
+		{"不跨端点命中 contains", "29", "contains", "2121", false, false},
+		{"不跨端点命中 regex", "29", "regex", `^2121`, false, false},
+		{"单个端点独立命中 regex", "29", "regex", `^29$`, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			account := adaptiveCNAccountTestAccount(301, PlatformDeepseek)
@@ -349,13 +365,13 @@ func TestScheduledMismatchComparesAdaptiveAnswersSeparately(t *testing.T) {
 				replaceText(adaptiveCNResponsesTestResponse(), "responses ok", tc.last))
 			result, err := svc.RunScheduledTest(context.Background(), &ScheduledTestPlan{
 				AccountID: account.ID, ModelID: "deepseek-flash",
-				DegradationEnabled: true, DegradationOnMismatch: true, DegradationMatchText: "21",
+				DegradationEnabled: true, DegradationOnMismatch: tc.onMismatch, DegradationMatchMode: tc.mode, DegradationMatchText: tc.rule,
 			})
 			require.NoError(t, err)
 			require.Equal(t, TestRecordStatusSuccess, result.Status, result.ErrorMessage)
 			require.Len(t, upstream.requests, 3)
 			require.Equal(t, "2121"+tc.last, result.ResponseText)
-			require.Equal(t, tc.want, result.answerMismatch)
+			require.Equal(t, tc.want, result.shouldDegrade)
 		})
 	}
 }
@@ -372,10 +388,10 @@ func TestScheduledMismatchBedrockUsesCompleteAnswer(t *testing.T) {
 			svc := reasoningTestService(account, upstream)
 			result, err := svc.RunScheduledTest(context.Background(), &ScheduledTestPlan{
 				AccountID: account.ID, ModelID: "claude-sonnet-4-6",
-				DegradationEnabled: true, DegradationOnMismatch: true, DegradationMatchText: "21",
+				DegradationEnabled: true, DegradationOnMismatch: true, DegradationMatchMode: "contains", DegradationMatchText: "21",
 			})
 			require.NoError(t, err)
-			require.False(t, result.answerMismatch)
+			require.False(t, result.shouldDegrade)
 			if stop == "max_tokens" {
 				require.Equal(t, TestRecordStatusFailed, result.Status)
 				require.Contains(t, result.ErrorMessage, "truncated")
