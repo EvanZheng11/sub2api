@@ -384,7 +384,7 @@ describe('定时测试页 - 建计划请求', () => {
     expect('reasoning_effort' in second).toBe(false)
   })
 
-  it('降智判定开关与匹配正文随建计划提交，开了但未填正文则拦下', async () => {
+  it('降智判定开关与匹配文本随建计划提交，默认包含+命中，开了但未填则拦下', async () => {
     const wrapper = await mountWithQuestion()
     await openForm(wrapper)
     await fillRow(wrapper, 0, 10, 'gpt-5.4')
@@ -393,44 +393,65 @@ describe('定时测试页 - 建计划请求', () => {
     await settle()
     expect(wrapper.find('[data-testid="degradation-match-text"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="degradation-match-text-required"]').exists()).toBe(true)
+    // 默认「包含」+「命中则降智」
+    expect(
+      (wrapper.get('[data-testid="degradation-match-mode-contains"]').element as HTMLInputElement).checked
+    ).toBe(true)
+    expect((wrapper.get('[data-testid="degradation-mode-match"]').element as HTMLInputElement).checked).toBe(true)
 
-    // 未填正文时不提交
+    // 未填文本时不提交
     await submit(wrapper)
     expect(createPlan).not.toHaveBeenCalled()
 
-    await wrapper.find('[data-testid="degradation-match-text"]').setValue('降智回复')
+    await wrapper.find('[data-testid="degradation-match-text"]').setValue('答案是21')
     await settle()
     await submit(wrapper)
 
     expect(createPlan).toHaveBeenCalledTimes(1)
     expect(createPlan.mock.calls[0][0]).toEqual(expect.objectContaining({
       degradation_enabled: true,
-      degradation_match_text: '降智回复',
+      degradation_match_text: '答案是21',
+      degradation_match_mode: 'contains',
       degradation_on_mismatch: false
     }))
   })
 
-  it('降智判定选「不同则降智」时提交 degradation_on_mismatch=true', async () => {
+  it('降智判定选「正则表达式」+「未命中则降智」时提交对应字段', async () => {
     const wrapper = await mountWithQuestion()
     await openForm(wrapper)
     await fillRow(wrapper, 0, 10, 'gpt-5.4')
 
     await wrapper.find('[data-testid="degradation-enabled"]').setValue(true)
     await settle()
-    // 默认是「相同则降智」
-    expect((wrapper.get('[data-testid="degradation-mode-match"]').element as HTMLInputElement).checked).toBe(true)
 
+    await wrapper.find('[data-testid="degradation-match-mode-regex"]').setValue(true)
     await wrapper.find('[data-testid="degradation-mode-mismatch"]').setValue(true)
-    await wrapper.find('[data-testid="degradation-match-text"]').setValue('正确答案')
+    await wrapper.find('[data-testid="degradation-match-text"]').setValue('^答案是\\s*21$')
     await settle()
     await submit(wrapper)
 
     expect(createPlan).toHaveBeenCalledTimes(1)
     expect(createPlan.mock.calls[0][0]).toEqual(expect.objectContaining({
       degradation_enabled: true,
-      degradation_match_text: '正确答案',
+      degradation_match_text: '^答案是\\s*21$',
+      degradation_match_mode: 'regex',
       degradation_on_mismatch: true
     }))
+  })
+
+  it('列表徽标显示匹配方式与触发方向，旧计划缺字段按包含+命中展示', async () => {
+    listPlans.mockResolvedValue([
+      makePlan({ id: 1, degradation_enabled: true, degradation_match_mode: 'regex', degradation_on_mismatch: true }),
+      makePlan({ id: 2, degradation_enabled: true })
+    ])
+    const wrapper = await mountView()
+    await settle()
+
+    const badges = wrapper.findAll('.bg-amber-100').map((badge) => badge.text())
+    expect(badges[0]).toContain('admin.scheduledTestCenter.degradationBadgeRegex')
+    expect(badges[0]).toContain('admin.scheduledTestCenter.degradationModeMismatch')
+    expect(badges[1]).toContain('admin.scheduledTestCenter.degradationBadgeContains')
+    expect(badges[1]).toContain('admin.scheduledTestCenter.degradationModeMatch')
   })
 
   it('换账号立刻清空该行模型，且不影响其它行', async () => {

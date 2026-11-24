@@ -58,6 +58,7 @@ const samplePlan = {
   updated_at: '2026-01-01T00:00:00Z',
   degradation_enabled: true,
   degradation_match_text: '正确答案',
+  degradation_match_mode: 'regex',
   degradation_on_mismatch: true,
 }
 
@@ -69,7 +70,7 @@ describe('ScheduledTestsPanel 降智判定', () => {
     update.mockResolvedValue({})
   })
 
-  it('默认不显示匹配正文输入，打开开关后显示且必填，默认「相同则降智」', async () => {
+  it('默认不显示匹配文本输入，打开开关后显示且必填，默认「包含」+「命中则降智」', async () => {
     const wrapper = await openPanel()
 
     expect(wrapper.text()).toContain('admin.scheduledTests.degradationEnabled')
@@ -79,7 +80,10 @@ describe('ScheduledTestsPanel 降智判定', () => {
     const toggles = wrapper.findAll('button[role="switch"]')
     await toggles[toggles.length - 1].trigger('click')
     expect(wrapper.find('[data-testid="new-plan-degradation-match-text"] input').exists()).toBe(true)
-    // 默认沿用旧行为：相同触发，且提交 degradation_on_mismatch=false
+    // 默认沿用旧行为：包含 + 命中触发，提交 degradation_match_mode='contains' / on_mismatch=false
+    expect(
+      (wrapper.get('[data-testid="new-plan-degradation-match-mode-contains"]').element as HTMLInputElement).checked
+    ).toBe(true)
     expect(
       (wrapper.get('[data-testid="new-plan-degradation-mode-match"]').element as HTMLInputElement).checked
     ).toBe(true)
@@ -97,34 +101,47 @@ describe('ScheduledTestsPanel 降智判定', () => {
     expect(create).toHaveBeenCalledWith(expect.objectContaining({
       degradation_enabled: true,
       degradation_match_text: '降智正文',
+      degradation_match_mode: 'contains',
       degradation_on_mismatch: false,
     }))
   })
 
-  it('新建选择「不同则降智」时按答案提交', async () => {
+  it('新建选择「正则表达式」+「未命中则降智」时提交两个字段', async () => {
     const wrapper = await openPanel()
     const toggles = wrapper.findAll('button[role="switch"]')
     await toggles[toggles.length - 1].trigger('click')
+    await wrapper.get('[data-testid="new-plan-degradation-match-mode-regex"]').setValue(true)
     await wrapper.get('[data-testid="new-plan-degradation-mode-mismatch"]').setValue(true)
+    await flushPromises()
+
+    // 标签、占位与提示随匹配方式切换为正则文案
+    const textInput = wrapper.get('[data-testid="new-plan-degradation-match-text"] input')
+    expect(textInput.attributes('placeholder')).toBe('admin.scheduledTests.degradationRegexPlaceholder')
+    expect(wrapper.text()).toContain('admin.scheduledTests.degradationRegexText')
+    expect(wrapper.text()).toContain('admin.scheduledTests.degradationRegexHintMismatch')
 
     await fillPlan(wrapper)
-    await wrapper.get('[data-testid="new-plan-degradation-match-text"] input').setValue('正确答案')
+    await textInput.setValue('^答案是\\s*21$')
     await wrapper.findAll('button').find((button) => button.text().includes('common.save'))!.trigger('click')
     await flushPromises()
 
     expect(create).toHaveBeenCalledWith(expect.objectContaining({
       degradation_enabled: true,
-      degradation_match_text: '正确答案',
+      degradation_match_text: '^答案是\\s*21$',
+      degradation_match_mode: 'regex',
       degradation_on_mismatch: true,
     }))
   })
 
-  it('编辑现有计划时回填并可按「不同则降智」保存', async () => {
+  it('编辑现有计划时回填匹配方式与方向并原样保存', async () => {
     const wrapper = await mountPanel([samplePlan])
     await wrapper.findAll('button').find((button) => button.attributes('title') === 'admin.scheduledTests.editPlan')!
       .trigger('click')
     await flushPromises()
 
+    expect(
+      (wrapper.get('[data-testid="edit-plan-degradation-match-mode-regex"]').element as HTMLInputElement).checked
+    ).toBe(true)
     expect(
       (wrapper.get('[data-testid="edit-plan-degradation-mode-mismatch"]').element as HTMLInputElement).checked
     ).toBe(true)
@@ -136,7 +153,29 @@ describe('ScheduledTestsPanel 降智判定', () => {
     expect(update).toHaveBeenCalledWith(7, expect.objectContaining({
       degradation_enabled: true,
       degradation_match_text: '正确答案',
+      degradation_match_mode: 'regex',
       degradation_on_mismatch: true,
+    }))
+  })
+
+  it('旧计划未返回 degradation_match_mode 时按 contains 展示并提交', async () => {
+    const legacyPlan = { ...samplePlan, degradation_match_mode: undefined, degradation_on_mismatch: false }
+    const wrapper = await mountPanel([legacyPlan])
+    await wrapper.findAll('button').find((button) => button.attributes('title') === 'admin.scheduledTests.editPlan')!
+      .trigger('click')
+    await flushPromises()
+
+    expect(
+      (wrapper.get('[data-testid="edit-plan-degradation-match-mode-contains"]').element as HTMLInputElement).checked
+    ).toBe(true)
+
+    await wrapper.findAll('button')
+      .find((button) => button.text().includes('common.save'))!.trigger('click')
+    await flushPromises()
+
+    expect(update).toHaveBeenCalledWith(7, expect.objectContaining({
+      degradation_match_mode: 'contains',
+      degradation_on_mismatch: false,
     }))
   })
 })

@@ -294,6 +294,31 @@
             <div v-if="degradationEnabled" class="space-y-2">
               <div class="flex flex-wrap items-center gap-4">
                 <span class="text-sm text-gray-700 dark:text-gray-300">
+                  {{ t('admin.scheduledTestCenter.degradationMatchModeLabel') }}
+                </span>
+                <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                  <input
+                    type="radio"
+                    data-testid="degradation-match-mode-contains"
+                    :checked="degradationMatchMode === 'contains'"
+                    class="h-4 w-4 border-gray-300 text-primary-600 focus:ring-primary-500"
+                    @change="degradationMatchMode = 'contains'"
+                  />
+                  {{ t('admin.scheduledTestCenter.degradationMatchModeContains') }}
+                </label>
+                <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                  <input
+                    type="radio"
+                    data-testid="degradation-match-mode-regex"
+                    :checked="degradationMatchMode === 'regex'"
+                    class="h-4 w-4 border-gray-300 text-primary-600 focus:ring-primary-500"
+                    @change="degradationMatchMode = 'regex'"
+                  />
+                  {{ t('admin.scheduledTestCenter.degradationMatchModeRegex') }}
+                </label>
+              </div>
+              <div class="flex flex-wrap items-center gap-4">
+                <span class="text-sm text-gray-700 dark:text-gray-300">
                   {{ t('admin.scheduledTestCenter.degradationMode') }}
                 </span>
                 <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
@@ -319,7 +344,7 @@
               </div>
               <div>
                 <label class="input-label" for="scheduled-test-degradation-text">
-                  {{ t('admin.scheduledTestCenter.degradationMatchText') }}
+                  {{ degradationMatchTextLabel }}
                 </label>
                 <textarea
                   id="scheduled-test-degradation-text"
@@ -327,14 +352,10 @@
                   data-testid="degradation-match-text"
                   rows="2"
                   class="input font-mono"
-                  :placeholder="t('admin.scheduledTestCenter.degradationMatchTextPlaceholder')"
+                  :placeholder="degradationMatchTextPlaceholder"
                 ></textarea>
                 <p class="input-hint">
-                  {{
-                    degradationOnMismatch
-                      ? t('admin.scheduledTestCenter.degradationMatchTextHintMismatch')
-                      : t('admin.scheduledTestCenter.degradationMatchTextHint')
-                  }}
+                  {{ degradationMatchTextHint }}
                 </p>
                 <p
                   v-if="degradationEnabled && degradationTextMissing"
@@ -519,11 +540,7 @@
                 class="rounded bg-amber-100 px-1 py-px text-amber-700 dark:bg-amber-500/20 dark:text-amber-300"
                 :title="plan.degradation_match_text || ''"
               >
-                {{
-                  plan.degradation_on_mismatch
-                    ? t('admin.scheduledTestCenter.degradationBadgeMismatch')
-                    : t('admin.scheduledTestCenter.degradationBadge')
-                }}
+                {{ degradationBadgeText(plan) }}
               </span>
               <span class="font-mono text-gray-500 dark:text-dark-400">{{ plan.cron_expression }}</span>
               <span v-if="plan.last_run_at" class="text-gray-400 dark:text-dark-500">
@@ -657,6 +674,7 @@ import type {
 } from '@/utils/scheduledTestPlanning'
 import type {
   AccountListItem,
+  DegradationMatchMode,
   ScheduledTestPlan,
   ScheduledTestResult,
   ScheduledTestRunState
@@ -788,11 +806,34 @@ const cronCustom = ref('')
 // 降智判定：新建时全部行共用开关 + 匹配正文（后端按计划存储）
 const degradationEnabled = ref(false)
 const degradationMatchText = ref('')
-// 判定模式：false = 与匹配正文相同则降智（旧行为），true = 不同则降智（用正确答案判定）
+// 匹配方式：contains = 区分大小写的原文子串，regex = Go RE2 正则
+const degradationMatchMode = ref<DegradationMatchMode>('contains')
+// 触发方向：false = 命中则降智（默认），true = 未命中则降智
 const degradationOnMismatch = ref(false)
 const degradationTextMissing = computed(
   () => degradationEnabled.value && degradationMatchText.value.trim() === ''
 )
+// 文本框标签、占位与提示随匹配方式和触发方向变化
+const degradationMatchTextLabel = computed(() =>
+  degradationMatchMode.value === 'regex'
+    ? t('admin.scheduledTestCenter.degradationRegexText')
+    : t('admin.scheduledTestCenter.degradationMatchText')
+)
+const degradationMatchTextPlaceholder = computed(() =>
+  degradationMatchMode.value === 'regex'
+    ? t('admin.scheduledTestCenter.degradationRegexPlaceholder')
+    : t('admin.scheduledTestCenter.degradationMatchTextPlaceholder')
+)
+const degradationMatchTextHint = computed(() => {
+  if (degradationMatchMode.value === 'regex') {
+    return degradationOnMismatch.value
+      ? t('admin.scheduledTestCenter.degradationRegexHintMismatch')
+      : t('admin.scheduledTestCenter.degradationRegexHint')
+  }
+  return degradationOnMismatch.value
+    ? t('admin.scheduledTestCenter.degradationMatchTextHintMismatch')
+    : t('admin.scheduledTestCenter.degradationMatchTextHint')
+})
 const cronExpression = computed(() =>
   cronMode.value === 'preset' ? cronPreset.value : cronCustom.value.trim()
 )
@@ -859,6 +900,18 @@ function planRunLabel(planId: number): string {
   if (phase === 'starting') return t('admin.scheduledTestCenter.runStarting')
   if (phase === 'running') return t('admin.scheduledTestCenter.runRunning')
   return t('admin.scheduledTestCenter.runNow')
+}
+
+/** 降智徽标：同时标出匹配方式与触发方向，旧计划缺字段时按「包含 + 命中」展示。 */
+function degradationBadgeText(plan: ScheduledTestPlan): string {
+  const mode =
+    plan.degradation_match_mode === 'regex'
+      ? t('admin.scheduledTestCenter.degradationBadgeRegex')
+      : t('admin.scheduledTestCenter.degradationBadgeContains')
+  const trigger = plan.degradation_on_mismatch
+    ? t('admin.scheduledTestCenter.degradationModeMismatch')
+    : t('admin.scheduledTestCenter.degradationModeMatch')
+  return `${t('admin.scheduledTestCenter.degradationBadge')} · ${mode} · ${trigger}`
 }
 
 /** 按钮的可辨识说明：账号 · 模型 · 思考强度，便于分辨同一账号下的多条计划。 */
@@ -1313,6 +1366,7 @@ function resetCreateForm() {
   cronCustom.value = ''
   degradationEnabled.value = false
   degradationMatchText.value = ''
+  degradationMatchMode.value = 'contains'
   degradationOnMismatch.value = false
 }
 
@@ -1400,6 +1454,7 @@ async function handleCreate() {
   const frozenCronExpression = cronExpression.value
   const frozenDegradationEnabled = degradationEnabled.value
   const frozenDegradationText = degradationMatchText.value
+  const frozenDegradationMatchMode = degradationMatchMode.value
   const frozenDegradationOnMismatch = degradationOnMismatch.value
   const frozenRowIds = planRows.value.map((row) => row.id)
   const { requests, issues } = validatePlanRows(
@@ -1446,6 +1501,7 @@ async function handleCreate() {
           test_question_id: frozenQuestionId,
           degradation_enabled: frozenDegradationEnabled,
           degradation_match_text: frozenDegradationEnabled ? frozenDegradationText : '',
+          degradation_match_mode: frozenDegradationMatchMode,
           degradation_on_mismatch: frozenDegradationOnMismatch,
           ...(request.reasoningEffort ? { reasoning_effort: request.reasoningEffort } : {})
         })
