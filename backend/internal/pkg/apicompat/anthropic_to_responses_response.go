@@ -385,8 +385,14 @@ func anthToResHandleContentBlockStart(evt *AnthropicStreamEvent, state *Anthropi
 			ItemID:       state.CurrentItemID,
 			Part:         &ResponsesContentPart{Type: "output_text", Text: ""},
 		}))
-		state.TextAccum = ""
+		// 部分兼容上游在块起始帧直接给出文本；它也是客户端应收到的第一个增量。
+		state.TextAccum = evt.ContentBlock.Text
 		state.textAccumBuffer = nil
+		if state.TextAccum != "" {
+			events = append(events, makeResponsesEvent(state, "response.output_text.delta", &ResponsesStreamEvent{
+				OutputIndex: state.OutputIndex, ContentIndex: state.ContentIndex, ItemID: state.CurrentItemID, Delta: state.TextAccum,
+			}))
+		}
 
 	case "tool_use":
 		// Close previous item if any

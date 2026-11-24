@@ -310,6 +310,55 @@ func TestHandleResponsesStreamingResponse_PreservesMessageStartCacheUsage(t *tes
 	require.Contains(t, rec.Body.String(), `response.completed`)
 }
 
+func TestHandleResponsesStreamingResponse_EmptyTurn(t *testing.T) {
+	const start = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_empty\",\"usage\":{\"input_tokens\":4}}}\n\n"
+	const end = "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":0}}\n\n"
+	const stop = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+	for _, tc := range []struct{ name, block, terminal string }{
+		{"normal stop", "", stop},
+		{"stop reason followed by EOF", "", ""},
+		{"empty text block", "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\"}\n\n", stop},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, rec := newTestContext()
+			resp := &http.Response{Body: io.NopCloser(strings.NewReader(start + tc.block + end + tc.terminal))}
+			result, err := (&GatewayService{}).handleResponsesStreamingResponse(resp, c, "claude-opus-5-5", "claude-opus-5-5", nil, time.Now(), apicompat.ResponsesClientToolMapping{})
+			require.Error(t, err)
+			require.NotNil(t, result)
+			require.Equal(t, 4, result.Usage.InputTokens)
+			require.Equal(t, 1, strings.Count(rec.Body.String(), "event: response.failed\n"))
+			require.NotContains(t, rec.Body.String(), "event: response.completed")
+			opsErr, ok := GetOpsStreamError(c)
+			require.True(t, ok)
+			require.Equal(t, "empty_upstream_response", opsErr.ErrType)
+		})
+	}
+}
+
+func TestHandleResponsesStreamingResponse_InlineText(t *testing.T) {
+	c, rec := newTestContext()
+	const stream = `event: message_start
+data: {"type":"message_start","message":{"id":"msg_inline"}}
+
+event: content_block_start
+data: {"type":"content_block_start","content_block":{"type":"text","text":"first"}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","delta":{"type":"text_delta","text":" second"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop"}
+
+event: message_stop
+data: {"type":"message_stop"}
+`
+	_, err := (&GatewayService{}).handleResponsesStreamingResponse(&http.Response{Body: io.NopCloser(strings.NewReader(stream))}, c, "claude-opus-5-5", "claude-opus-5-5", nil, time.Now(), apicompat.ResponsesClientToolMapping{})
+	require.NoError(t, err)
+	require.Contains(t, rec.Body.String(), `"delta":"first"`)
+	require.Contains(t, rec.Body.String(), `"text":"first second"`)
+	require.Contains(t, rec.Body.String(), "event: response.completed")
+}
+
 func TestHandleResponsesStreamingResponse_NormalizesTerminalUsage(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -377,6 +426,12 @@ func TestHandleResponsesStreamingResponse_NormalizesTerminalUsage(t *testing.T) 
 				lines := []string{
 					`event: message_start`,
 					`data: {"type":"message_start","message":{"id":"msg_usage","type":"message","role":"assistant","content":[],"model":"k3","stop_reason":"","usage":{` + tt.startUsage + `}}}`,
+					``,
+					`event: content_block_start`,
+					`data: {"type":"content_block_start","content_block":{"type":"text","text":"ok"}}`,
+					``,
+					`event: content_block_stop`,
+					`data: {"type":"content_block_stop"}`,
 					``,
 					`event: message_delta`,
 					`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{` + tt.deltaUsage + `}}`,

@@ -602,6 +602,8 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 
 	stream := newAnthropicCompatStream(s.cfg, c, resp, "forward_as_responses", requestID)
 	defer stream.stop()
+	sawOutput := false
+	var emptyCompletion bool
 
 	resultWithUsage := func() *ForwardResult {
 		return &ForwardResult{
@@ -621,35 +623,16 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 		}
 	}
 
-	// processEvent handles a single parsed Anthropic SSE event.
-	processEvent := func(event *apicompat.AnthropicStreamEvent) {
-		if firstChunk {
-			firstChunk = false
-			ms := int(time.Since(startTime).Milliseconds())
-			firstTokenMs = &ms
-		}
-
-		// Extract usage from message_delta
-		if event.Type == "message_delta" && event.Usage != nil {
-			mergeAnthropicUsage(&usage, *event.Usage)
-		}
-		// Also capture usage from message_start
-		if event.Type == "message_start" && event.Message != nil {
-			mergeAnthropicUsage(&usage, event.Message.Usage)
-		}
-		if stream.clientDisconnected {
-			return
-		}
-
-		// Keep the terminal Responses usage aligned with the normalized billing
-		// buckets. Normalize the converter input too, so message handlers cannot
-		// restore the provider's overlapping raw input total.
-		syncAnthropicResponsesUsage(state, usage)
-		normalizeAnthropicEventUsageForResponses(event, usage)
-
-		// Convert to Responses events
-		events := apicompat.AnthropicEventToResponsesEvents(event, state)
+	writeEvents := func(events []apicompat.ResponsesStreamEvent) {
 		for _, evt := range events {
+			if !sawOutput {
+				sawOutput = evt.Delta != "" || (evt.Item != nil && (evt.Item.Type == "function_call" || evt.Item.EncryptedContent != "" || len(evt.Item.Summary) > 0))
+				// 空的结构帧和输入用量不能证明这一轮有回答；保留 max_tokens 等特殊结束原因。
+				if evt.Type == "response.completed" && (state.StopReason == "" || state.StopReason == "end_turn") {
+					emptyCompletion = true
+					return
+				}
+			}
 			payload, err := json.Marshal(evt)
 			if err != nil {
 				logger.L().Warn("forward_as_responses stream: failed to marshal event",
@@ -681,24 +664,18 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 	}
 
 	finalizeStream := func() (*ForwardResult, error) {
-		if failure := stream.failure(); failure != nil {
+		failure := stream.failure()
+		if failure == nil && !stream.clientDisconnected {
+			writeEvents(apicompat.FinalizeAnthropicResponsesStream(state))
+			if emptyCompletion {
+				const message = "upstream ended the turn without returning any content"
+				failure = &anthropicCompatStreamFailure{err: errors.New(message), errType: "empty_upstream_response", message: message}
+			}
+		}
+		if failure != nil {
 			return finishAnthropicCompatStreamFailure(c, writerSizeBeforeStream, failure, resultWithUsage(), func() {
 				writeAnthropicCompatResponsesStreamFailure(c, state, clientToolRestorer, failure)
 			})
-		}
-		if stream.clientDisconnected {
-			return resultWithUsage(), nil
-		}
-		if finalEvents := apicompat.FinalizeAnthropicResponsesStream(state); len(finalEvents) > 0 {
-			for _, evt := range finalEvents {
-				sse, err := apicompat.ResponsesEventToSSE(evt)
-				if err != nil {
-					continue
-				}
-				out := reverseToolNamesIfPresentString(c, sse)
-				fmt.Fprint(c.Writer, out) //nolint:errcheck
-			}
-			c.Writer.Flush()
 		}
 		return resultWithUsage(), nil
 	}
@@ -739,7 +716,26 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 		if stream.upstreamErrType != "" {
 			break
 		}
-		processEvent(&event)
+		if firstChunk {
+			firstChunk = false
+			ms := int(time.Since(startTime).Milliseconds())
+			firstTokenMs = &ms
+		}
+		if event.Type == "message_delta" && event.Usage != nil {
+			mergeAnthropicUsage(&usage, *event.Usage)
+		}
+		if event.Type == "message_start" && event.Message != nil {
+			mergeAnthropicUsage(&usage, event.Message.Usage)
+		}
+		if stream.clientDisconnected {
+			continue
+		}
+		syncAnthropicResponsesUsage(state, usage)
+		normalizeAnthropicEventUsageForResponses(&event, usage)
+		writeEvents(apicompat.AnthropicEventToResponsesEvents(&event, state))
+		if emptyCompletion {
+			break
+		}
 	}
 
 	return finalizeStream()
