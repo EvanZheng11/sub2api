@@ -2547,14 +2547,19 @@ export interface ScheduledTestPlan {
   // 定时测试页（按题库题目运行）新增字段：旧计划可能没有，读取时按可选处理。
   test_question_id?: number | null
   reasoning_effort?: string
-  // 降智判定：degradation_on_mismatch=false 时正文与匹配文本相同才算降智，true 时不同才算降智
+  // 降智判定：degradation_match_mode 决定匹配方式（旧计划缺省按 contains），
+  // degradation_on_mismatch=false 时命中即降智，true 时未命中才降智。
   degradation_enabled?: boolean
   degradation_match_text?: string
+  degradation_match_mode?: DegradationMatchMode
   degradation_on_mismatch?: boolean
   // 列表接口补充的展示字段。
   account_name?: string
   question_title?: string
 }
+
+/** 降智判定的匹配方式：包含（区分大小写的原文子串）或 Go RE2 正则。 */
+export type DegradationMatchMode = 'contains' | 'regex'
 
 /** 定时测试结果中的媒体附件（图片/音频/视频）。 */
 export type ScheduledTestResultMediaType = 'image' | 'audio' | 'video'
@@ -2613,6 +2618,7 @@ export interface CreateScheduledTestPlanRequest {
   reasoning_effort?: string
   degradation_enabled?: boolean
   degradation_match_text?: string
+  degradation_match_mode?: DegradationMatchMode
   degradation_on_mismatch?: boolean
 }
 
@@ -2626,6 +2632,7 @@ export interface UpdateScheduledTestPlanRequest {
   reasoning_effort?: string
   degradation_enabled?: boolean
   degradation_match_text?: string
+  degradation_match_mode?: DegradationMatchMode
   degradation_on_mismatch?: boolean
 }
 
