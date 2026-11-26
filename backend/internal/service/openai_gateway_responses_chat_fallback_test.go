@@ -54,6 +54,33 @@ func TestForwardResponses_OpenCodeACPForwardedSession(t *testing.T) {
 	}
 }
 
+func TestForwardResponses_PiSessionWithoutHeaders(t *testing.T) {
+	const pi = "pi/1.6.0 (darwin; node/v22.23.1; arm64)"
+	const a, b = "01a2169a-b6a7-77d0-96f7-6f5e721ea820", "01a2169a-b892-74fe-8bf8-1477dd76f0f4"
+	for _, tc := range []struct{ ua, cache, header, want string }{
+		{pi, a, "", a}, {pi, a, "", a}, {pi, b, "", b},
+		{pi, a, b, b}, {pi, "global-cache", "", ""}, {pi, "", "", ""},
+		{"unrelated-client", a, "", ""},
+	} {
+		c := newOpenCodeSessionTestContext(t, "")
+		c.Set("api_key", &APIKey{ID: 141})
+		c.Request.Header.Set("User-Agent", tc.ua)
+		c.Request.Header.Set("X-Client-Request-Id", "per-request")
+		if tc.header != "" {
+			c.Request.Header.Set("session-id", tc.header)
+		}
+		body := fmt.Appendf(nil, `{"model":"gemini-4-hydrogen","input":"fixture","prompt_cache_key":%q}`, tc.cache)
+		up := &httpUpstreamRecorder{resp: &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))}}
+		svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: up}
+		account := forceChatResponsesFallbackAccount()
+		account.Credentials[credForwardAgentSessionID] = true
+		_, err := svc.Forward(context.Background(), c, account, body)
+		require.NoError(t, err)
+		require.Equal(t, "/v1/chat/completions", up.lastReq.URL.Path)
+		require.Equal(t, isolateOpenAISessionID(141, tc.want), up.lastReq.Header.Get(forwardAgentSessionHeader))
+	}
+}
+
 func TestForwardResponses_ChatFallbackPreservesProvidedStartTime(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {

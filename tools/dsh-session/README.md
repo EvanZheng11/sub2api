@@ -18,7 +18,7 @@ deepseek-acp 0.13.0（DeepSeek Harness 0.2.2-rc.5）使用自定义 Anthropic Me
 | --- | --- |
 | OpenCode ACP | 优先取 `X-OpenCode-Session-Id`；Responses 的原生会话头缺失时，可使用已识别的 ACP `ses_…` 正文信号。 |
 | Codex CLI | 优先取 `thread-id`；新版在 HTTP Responses 转换前也可识别 Codex 的 `client_metadata.thread_id`。不使用逐轮变化的 turn ID。 |
-| Pi | 自定义 Messages 提供商上，设置 `compat.sendSessionAffinityHeaders: true`；自定义 Chat Completions 上还可设置 `compat.sessionAffinityFormat: "openai"`。OpenAI Responses 使用客户端显式发送的 `session-id` 或 `session_id`。 |
+| Pi | 自定义 Messages 提供商上，设置 `compat.sendSessionAffinityHeaders: true`；自定义 Chat Completions 上还可设置 `compat.sessionAffinityFormat: "openai"`。OpenAI Responses 优先使用显式会话头；当中间层未保留该头时，Pi 的默认 UUID 会话键可从原始 `prompt_cache_key` 恢复。自定义非 UUID 会话名需要显式头；如果父子任务主动共享同一个缓存键，也需要独立的显式头才能区分。 |
 | 其他 Agent | 支持 `X-Session-ID`、`X-Session-Affinity`、`X-Conversation-ID`、`session-id`、`session_id`、`conversation_id` 等明确的会话字段；Claude Code 的原生头和 Messages 元数据也可识别。 |
 
 验证时用同一聊天说两轮，再新开聊天发一轮。Gemini App2API 应记录 `sessionSource: x-session-id`，前两轮属于一个固定路由，第三轮属于另一个。没有稳定标识的请求继续正常转发；不要把请求 ID、静态全局值或消息内容当作聊天 ID。如果中间还有另一层网关，也需要保留会话头。

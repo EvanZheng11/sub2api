@@ -18,9 +18,11 @@ const (
 	agentMetadataSessionKey   = "forward_agent_metadata_session_id"
 	agentACPSessionKey        = "forward_agent_acp_session_id"
 	agentCodexThreadKey       = "forward_agent_codex_thread_id"
+	agentPiSessionKey         = "forward_agent_pi_session_id"
 )
 
 var acpSessionKeyPattern = regexp.MustCompile(`^ses_[0-9A-Za-z]{26}$`)
+var piSessionKeyPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 // 在 Responses 协议转换前保存客户端明确发出的聊天或线程标识。
 func rememberResponsesAgentSession(c *gin.Context, body []byte) {
@@ -28,6 +30,14 @@ func rememberResponsesAgentSession(c *gin.Context, body []byte) {
 		return
 	}
 	ua := c.Request.UserAgent()
+	if strings.HasPrefix(ua, "pi/") {
+		// Pi Responses 用当前会话 ID 构造 prompt_cache_key。只接收默认 UUID，避免把共享缓存标签当作聊天。
+		key := gjson.GetBytes(body, "prompt_cache_key")
+		if key.Type == gjson.String && piSessionKeyPattern.MatchString(key.Str) {
+			c.Set(agentPiSessionKey, key.Str)
+		}
+		return
+	}
 	if openai.IsCodexOfficialClientByHeaders(ua, c.GetHeader("originator")) {
 		thread := gjson.GetBytes(body, "client_metadata.thread_id")
 		if thread.Type == gjson.String {
@@ -94,6 +104,10 @@ func applyForwardAgentSessionID(c *gin.Context, account *Account, headers http.H
 	if id == "" {
 		id = c.GetString(agentACPSessionKey)
 		source = "opencode_acp_body"
+	}
+	if id == "" {
+		id = c.GetString(agentPiSessionKey)
+		source = "pi_responses_body"
 	}
 	if id != "" {
 		headers.Set(forwardAgentSessionHeader, isolateOpenAISessionID(keyID, id))
