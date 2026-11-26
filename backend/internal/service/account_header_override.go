@@ -201,6 +201,11 @@ func NormalizeHeaderOverrideCredentials(credentials map[string]any) error {
 	if credentials == nil {
 		return nil
 	}
+	if raw, ok := credentials[credForwardAgentSessionID]; ok {
+		if _, valid := raw.(bool); !valid {
+			return infraerrors.New(http.StatusBadRequest, "INVALID_HEADER_OVERRIDE", "forward_agent_session_id must be a boolean")
+		}
+	}
 	if raw, ok := credentials[credKeyHeaderOverrideEnabled]; ok && raw != nil {
 		if _, isBool := raw.(bool); !isBool {
 			return infraerrors.New(http.StatusBadRequest, "INVALID_HEADER_OVERRIDE",
@@ -250,6 +255,9 @@ func NormalizeHeaderOverrideCredentials(credentials map[string]any) error {
 				"duplicate header name %q (matching is case-insensitive)", lowerName)
 		}
 		normalized[lowerName] = value
+	}
+	if fixed, _ := normalized["x-session-id"].(string); fixed != "" && credentials[credForwardAgentSessionID] == true && credentials[credKeyHeaderOverrideEnabled] == true {
+		return infraerrors.New(http.StatusBadRequest, "INVALID_HEADER_OVERRIDE", "remove the fixed X-Session-ID override before enabling Agent session ID forwarding")
 	}
 	credentials[credKeyHeaderOverrides] = normalized
 	return nil

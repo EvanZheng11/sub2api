@@ -444,6 +444,21 @@ func TestAdminServiceBulkUpdateAccounts_RejectsInvalidOpenAITargetsBeforeWrite(t
 	}
 }
 
+func TestForwardAgentSessionBulkStaticConflict(t *testing.T) {
+	repo := &accountRepoStubForBulkUpdate{getByIDsAccounts: []*Account{{
+		ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+		Credentials: map[string]any{credForwardAgentSessionID: true},
+	}}}
+	svc := &adminServiceImpl{accountRepo: repo}
+	_, err := svc.BulkUpdateAccounts(context.Background(), &BulkUpdateAccountsInput{
+		AccountIDs: []int64{1}, Credentials: map[string]any{
+			credKeyHeaderOverrideEnabled: true, credKeyHeaderOverrides: map[string]any{"X-Session-Id": "all-chats"},
+		},
+	})
+	requireApplicationErrorReason(t, err, "INVALID_HEADER_OVERRIDE")
+	require.Zero(t, repo.bulkUpdateCalls)
+}
+
 func TestAdminServiceBulkUpdateAccounts_ForcedResponsesRequiresChatCapability(t *testing.T) {
 	repo := &accountRepoStubForBulkUpdate{getByIDsAccounts: []*Account{{
 		ID:       1,

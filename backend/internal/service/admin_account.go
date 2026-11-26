@@ -1106,9 +1106,32 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 		}
 	}
 
-	// 校验并规范化请求头覆写配置（批量路径为 JSONB 顶层 key 合并，直接校验增量即可）
+	// 批量更新按顶层键合并；两个开关和覆写表可能来自不同批次。
 	if err := NormalizeHeaderOverrideCredentials(input.Credentials); err != nil {
 		return nil, err
+	}
+	_, forwardChanged := input.Credentials[credForwardAgentSessionID]
+	_, enabledChanged := input.Credentials[credKeyHeaderOverrideEnabled]
+	_, overridesChanged := input.Credentials[credKeyHeaderOverrides]
+	if forwardChanged || enabledChanged || overridesChanged {
+		for _, target := range cachedTargets {
+			if target == nil {
+				continue
+			}
+			effective := make(map[string]any, 3)
+			for _, key := range []string{credForwardAgentSessionID, credKeyHeaderOverrideEnabled, credKeyHeaderOverrides} {
+				if v, ok := input.Credentials[key]; ok {
+					effective[key] = v
+				} else if v, ok := target.Credentials[key]; ok {
+					effective[key] = v
+				}
+			}
+			if effective[credForwardAgentSessionID] == true {
+				if err := NormalizeHeaderOverrideCredentials(effective); err != nil {
+					return nil, err
+				}
+			}
+		}
 	}
 	if err := NormalizeProtocolRulesCredentials(input.Credentials); err != nil {
 		return nil, err
