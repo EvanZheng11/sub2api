@@ -2,10 +2,12 @@ import { openAIPlanTypeLabel } from '@/utils/planType'
 import { describe, it, expect } from 'vitest'
 import {
   ANTIGRAVITY_PROJECT_ID_CREDENTIAL_KEY,
+  FORWARD_AGENT_SESSION_ID_CREDENTIAL_KEY,
   HEADER_OVERRIDE_ENABLED_CREDENTIAL_KEY,
   HEADER_OVERRIDES_CREDENTIAL_KEY,
   OPENCODE_GO_PROTOCOL_RULES_KEY,
   applyAntigravityProjectID,
+  applyForwardAgentSessionID,
   applyHeaderOverride,
   applyInterceptWarmup,
   applyOpenCodeGoProtocolRules,
@@ -16,7 +18,11 @@ import {
   cnQuotaCellVisible,
   defaultCNBaseUrl,
   defaultOpenCodeProtocolRules,
+  forwardAgentSessionIDConflict,
+  hasStaticSessionIDHeader,
   isCustomGrokBaseUrl,
+  isForwardAgentSessionIDCapable,
+  readForwardAgentSessionID,
   resolveOpenCodeAccountMode,
   isHeaderOverrideCapable,
   GROK_BASE_URL_PRESETS,
@@ -417,6 +423,63 @@ describe('applyHeaderOverride', () => {
     }
     applyHeaderOverride(creds, true, [{ name: 'x-new', value: 'new' }], 'edit')
     expect(creds[HEADER_OVERRIDES_CREDENTIAL_KEY]).toEqual({ 'x-new': 'new' })
+  })
+})
+
+describe('转发 Agent 会话 ID', () => {
+  it('只复用请求头覆写的账号适用范围', () => {
+    expect(isForwardAgentSessionIDCapable('openai', 'apikey')).toBe(true)
+    expect(isForwardAgentSessionIDCapable('grok', 'oauth')).toBe(true)
+    expect(isForwardAgentSessionIDCapable('kimi', 'apikey')).toBe(true)
+    expect(isForwardAgentSessionIDCapable('openai', 'oauth')).toBe(false)
+    expect(isForwardAgentSessionIDCapable('gemini', 'apikey')).toBe(false)
+  })
+
+  it('缺省关闭，只认显式 true', () => {
+    expect(readForwardAgentSessionID(undefined)).toBe(false)
+    expect(readForwardAgentSessionID({})).toBe(false)
+    expect(readForwardAgentSessionID({ forward_agent_session_id: 'true' })).toBe(false)
+    expect(readForwardAgentSessionID({ forward_agent_session_id: true })).toBe(true)
+  })
+
+  it('create 开启写 true、关闭不写字段', () => {
+    const created: Record<string, unknown> = { api_key: 'sk' }
+    applyForwardAgentSessionID(created, true, 'create')
+    expect(created[FORWARD_AGENT_SESSION_ID_CREDENTIAL_KEY]).toBe(true)
+
+    const untouched: Record<string, unknown> = { api_key: 'sk' }
+    applyForwardAgentSessionID(untouched, false, 'create')
+    expect(FORWARD_AGENT_SESSION_ID_CREDENTIAL_KEY in untouched).toBe(false)
+  })
+
+  it('edit 关闭已开启的开关时显式保存 false，保留其余凭据', () => {
+    const edited: Record<string, unknown> = {
+      api_key: 'sk',
+      [FORWARD_AGENT_SESSION_ID_CREDENTIAL_KEY]: true
+    }
+    applyForwardAgentSessionID(edited, false, 'edit')
+    expect(edited[FORWARD_AGENT_SESSION_ID_CREDENTIAL_KEY]).toBe(false)
+    expect(edited.api_key).toBe('sk')
+  })
+
+  it('静态 X-Session-ID 覆写只在启用且有非空值时算冲突（头名不区分大小写）', () => {
+    expect(hasStaticSessionIDHeader(false, [{ name: 'x-session-id', value: 'abc' }])).toBe(false)
+    expect(hasStaticSessionIDHeader(true, [{ name: 'X-Session-ID', value: ' abc ' }])).toBe(true)
+    expect(hasStaticSessionIDHeader(true, [{ name: 'x-session-id', value: '  ' }])).toBe(false)
+    expect(hasStaticSessionIDHeader(true, [{ name: 'x-other', value: 'abc' }])).toBe(false)
+  })
+
+  it('仅在两个开关同时生效时报冲突', () => {
+    const rows = [{ name: 'X-Session-ID', value: 'abc' }]
+    expect(
+      forwardAgentSessionIDConflict({ enabled: true, headerOverrideEnabled: true, rows })
+    ).toBe('conflictStaticSessionId')
+    expect(
+      forwardAgentSessionIDConflict({ enabled: false, headerOverrideEnabled: true, rows })
+    ).toBeNull()
+    expect(
+      forwardAgentSessionIDConflict({ enabled: true, headerOverrideEnabled: false, rows })
+    ).toBeNull()
   })
 })
 

@@ -624,6 +624,68 @@ export function applyHeaderOverride(
   }
 }
 
+// ===== 转发 Agent 会话 ID =====
+// 与请求头覆写是两个独立开关：只复用相同的账号适用范围（isHeaderOverrideCapable）。
+// 开启后网关按客户端的会话 ID 动态生成出站头，因此与「启用静态覆写且配置了
+// X-Session-ID」互斥——两者同时生效时无法判断该信谁的会话 ID。
+
+export const FORWARD_AGENT_SESSION_ID_CREDENTIAL_KEY = 'forward_agent_session_id'
+
+/** X-Session-ID 是允许覆写的普通头，头名大小写不敏感 */
+const SESSION_ID_HEADER_NAME = 'x-session-id'
+
+export interface ForwardAgentSessionIDState {
+  enabled: boolean
+  headerOverrideEnabled: boolean
+  rows: HeaderOverrideRow[]
+}
+
+/** 转发 Agent 会话 ID 是否支持该账号（与请求头覆写共用适用范围） */
+export function isForwardAgentSessionIDCapable(platform: string, type: string): boolean {
+  return isHeaderOverrideCapable(platform, type)
+}
+
+/** 从 credentials 读取开关，缺省 false（脏数据一律按关闭） */
+export function readForwardAgentSessionID(credentials: Record<string, unknown> | undefined | null): boolean {
+  return credentials?.[FORWARD_AGENT_SESSION_ID_CREDENTIAL_KEY] === true
+}
+
+/**
+ * 静态覆写里是否存在生效的非空 X-Session-ID（空值行只是占位，不参与覆盖）。
+ */
+export function hasStaticSessionIDHeader(enabled: boolean, rows: HeaderOverrideRow[]): boolean {
+  if (!enabled) return false
+  return rows.some(row => row.name.trim().toLowerCase() === SESSION_ID_HEADER_NAME && !!row.value.trim())
+}
+
+/**
+ * 编辑时显式关闭已启用的开关：即使这是最后一个可见字段，后端也能区分关闭和空更新。
+ */
+export function applyForwardAgentSessionID(
+  credentials: Record<string, unknown>,
+  enabled: boolean,
+  mode: 'create' | 'edit'
+): void {
+  if (enabled) {
+    credentials[FORWARD_AGENT_SESSION_ID_CREDENTIAL_KEY] = true
+  } else if (mode === 'edit' && credentials[FORWARD_AGENT_SESSION_ID_CREDENTIAL_KEY] === true) {
+    credentials[FORWARD_AGENT_SESSION_ID_CREDENTIAL_KEY] = false
+  }
+}
+
+/**
+ * 提交前校验：开启静态覆写且存在非空 X-Session-ID 时，两个开关不能同时开。
+ * 返回冲突的 i18n 子键或 null。
+ */
+export function forwardAgentSessionIDConflict(
+  state: ForwardAgentSessionIDState
+): 'conflictStaticSessionId' | null {
+  if (!state.enabled) return null
+  return hasStaticSessionIDHeader(state.headerOverrideEnabled, state.rows)
+    ? 'conflictStaticSessionId'
+    : null
+}
+
 // ===== OpenAI plan_type (ChatGPT 订阅档位) 手动覆盖 =====
 
 export interface PlanTypeOption {

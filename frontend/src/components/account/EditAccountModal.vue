@@ -844,6 +844,7 @@
           </div>
           <button
             type="button"
+            data-testid="header-override-toggle"
             @click="headerOverrideEnabled = !headerOverrideEnabled"
             :class="[
               'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
@@ -873,6 +874,13 @@
           />
         </div>
       </div>
+
+      <!-- 转发 Agent 会话 ID（与请求头覆写共用适用范围，但开关独立） -->
+      <ForwardAgentSessionIdField
+        v-if="headerOverrideCapable"
+        v-model="forwardAgentSessionIdEnabled"
+        :conflict="forwardAgentSessionIdConflict !== null"
+      />
 
       <!-- OpenAI/Grok OAuth Model Mapping (OAuth 类型没有 apikey 容器，需要独立的模型映射区域) -->
       <div
@@ -3439,9 +3447,11 @@ import {
 } from '@/utils/geminiExplicitCache'
 import OpenCodeGoProtocolRulesEditor from '@/components/account/OpenCodeGoProtocolRulesEditor.vue'
 import HeaderOverrideEditor from '@/components/account/HeaderOverrideEditor.vue'
+import ForwardAgentSessionIdField from '@/components/account/ForwardAgentSessionIdField.vue'
 import OllamaCloudUsageSettings from '@/components/account/OllamaCloudUsageSettings.vue'
 import {
   applyAntigravityProjectID,
+  applyForwardAgentSessionID,
   applyHeaderOverride,
   applyInterceptWarmup,
   applyOpenCodeGoProtocolRules,
@@ -3450,6 +3460,7 @@ import {
   cloneOpenCodeGoProtocolRules,
   defaultOpenCodeProtocolRules,
   defaultProviderProtocolRules,
+  forwardAgentSessionIDConflict,
   isMultiProtocolApiKeyPlatform,
   parseOpenCodeGoProtocolRules,
   providerAccountModes,
@@ -3461,6 +3472,7 @@ import {
   resolveOpenCodeAccountMode,
   isCustomGrokBaseUrl,
   isHeaderOverrideCapable,
+  readForwardAgentSessionID,
   splitHeaderOverridesObject,
   validateHeaderOverrideRows,
   cnSupportsNativeResponses,
@@ -3888,6 +3900,23 @@ const selectedErrorCodes = ref<number[]>([])
 const customErrorCodeInput = ref<number | null>(null)
 const headerOverrideEnabled = ref(false)
 const headerOverrideRows = ref<HeaderOverrideRow[]>([])
+// 转发 Agent 会话 ID：独立开关，缺省关闭（编辑时可关闭并持久化）
+const forwardAgentSessionIdEnabled = ref(false)
+const forwardAgentSessionIdConflict = computed(() =>
+  forwardAgentSessionIDConflict({
+    enabled: forwardAgentSessionIdEnabled.value,
+    headerOverrideEnabled: headerOverrideEnabled.value,
+    rows: headerOverrideRows.value
+  })
+)
+
+/** 提交前校验：静态 X-Session-ID 覆写与转发会话 ID 不能同时生效。 */
+const validateForwardAgentSessionID = (): boolean => {
+  const conflict = forwardAgentSessionIdConflict.value
+  if (!conflict) return true
+  appStore.showError(t(`admin.accounts.forwardAgentSessionId.${conflict}`))
+  return false
+}
 
 const headerOverrideCapable = computed(
   () => !!props.account && isHeaderOverrideCapable(props.account.platform, props.account.type)
@@ -4815,12 +4844,14 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   // Load header override state for eligible account platforms/types
   headerOverrideEnabled.value = false
   headerOverrideRows.value = []
+  forwardAgentSessionIdEnabled.value = false
   if (newAccount.credentials && isHeaderOverrideCapable(newAccount.platform, newAccount.type)) {
     const overrideCreds = newAccount.credentials as Record<string, unknown>
     headerOverrideEnabled.value = overrideCreds[HEADER_OVERRIDE_ENABLED_CREDENTIAL_KEY] === true
     headerOverrideRows.value = splitHeaderOverridesObject(
       overrideCreds[HEADER_OVERRIDES_CREDENTIAL_KEY]
     )
+    forwardAgentSessionIdEnabled.value = readForwardAgentSessionID(overrideCreds)
   }
 
   // Load Grok OAuth custom upstream URL state（存储的官方地址视同未定制）
@@ -5735,7 +5766,11 @@ const handleSubmit = async () => {
             return
           }
         }
+        if (!validateForwardAgentSessionID()) {
+          return
+        }
         applyHeaderOverride(newCredentials, headerOverrideEnabled.value, headerOverrideRows.value, 'edit')
+        applyForwardAgentSessionID(newCredentials, forwardAgentSessionIdEnabled.value, 'edit')
       }
 
       // Add intercept warmup requests setting
@@ -5963,7 +5998,11 @@ const handleSubmit = async () => {
           return
         }
       }
+      if (!validateForwardAgentSessionID()) {
+        return
+      }
       applyHeaderOverride(newCredentials, headerOverrideEnabled.value, headerOverrideRows.value, 'edit')
+      applyForwardAgentSessionID(newCredentials, forwardAgentSessionIdEnabled.value, 'edit')
 
       updatePayload.credentials = newCredentials
 

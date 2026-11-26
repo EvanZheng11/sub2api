@@ -1161,3 +1161,80 @@ describe('CreateAccountModal Vertex API key auth', () => {
     expect(wrapper.find('[data-testid="vertex-api-key-input"]').exists()).toBe(false)
   })
 })
+
+describe('CreateAccountModal 转发 Agent 会话 ID', () => {
+  beforeEach(() => {
+    authIsSimpleMode.value = true
+    createAccountMock.mockReset().mockResolvedValue({ id: 42, platform: 'openai', type: 'apikey' })
+    probeUpstreamBillingMock.mockReset().mockResolvedValue({})
+    syncUpstreamModelsMock.mockReset().mockResolvedValue({ models: [], metadata: {} })
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    showErrorMock.mockReset()
+    showSuccessMock.mockReset()
+    showWarningMock.mockReset()
+  })
+
+  async function openApiKeyForm(platform: 'openai' | 'anthropic' = 'openai') {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, platform === 'openai' ? 'OpenAI' : 'admin.accounts.claudeConsole')
+    if (platform === 'openai') {
+      await selectButtonByText(wrapper, 'API Key')
+    }
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('agent session account')
+    await wrapper.get('form#create-account-form input[type="password"]').setValue('test-api-key')
+    return wrapper
+  }
+
+  it('默认关闭且默认不写入凭据', async () => {
+    const wrapper = await openApiKeyForm()
+    expect(wrapper.get('[data-testid="forward-agent-session-id-toggle"]').attributes('aria-pressed')).toBe('false')
+
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    const credentials = createAccountMock.mock.calls[0]?.[0]?.credentials
+    expect(credentials.forward_agent_session_id).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('开启后创建账号写入 forward_agent_session_id=true', async () => {
+    const wrapper = await openApiKeyForm()
+    await wrapper.get('[data-testid="forward-agent-session-id-toggle"]').trigger('click')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(createAccountMock.mock.calls[0]?.[0]?.credentials.forward_agent_session_id).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('与静态 X-Session-ID 覆写冲突时拦截提交并提示', async () => {
+    const wrapper = await openApiKeyForm()
+    await wrapper.get('[data-testid="forward-agent-session-id-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="header-override-toggle"]').trigger('click')
+    const addRowButton = wrapper
+      .findAll('button')
+      .find((button) => button.text().includes('admin.accounts.headerOverride.addRow'))
+    await addRowButton!.trigger('click')
+    const nameInputs = wrapper.findAll('input[placeholder="admin.accounts.headerOverride.namePlaceholder"]')
+    await nameInputs[0].setValue('X-Session-ID')
+    const valueInputs = wrapper.findAll('input[placeholder="admin.accounts.headerOverride.valuePlaceholder"]')
+    await valueInputs[0].setValue('static-session')
+
+    expect(wrapper.find('[data-testid="forward-agent-session-id-conflict"]').exists()).toBe(true)
+
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(createAccountMock).not.toHaveBeenCalled()
+    expect(showErrorMock).toHaveBeenCalledWith('admin.accounts.forwardAgentSessionId.conflictStaticSessionId')
+    wrapper.unmount()
+  })
+
+  it('仅为可覆写的账号类型显示开关', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'OAuth')
+    expect(wrapper.find('[data-testid="forward-agent-session-id-toggle"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
