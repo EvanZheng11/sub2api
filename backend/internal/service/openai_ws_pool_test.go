@@ -997,6 +997,97 @@ func TestOpenAIWSConnPool_DeviceModeKeysOnlyInstallationIdentity(t *testing.T) {
 	require.Equal(t, 2, dialer.DialCount())
 }
 
+func TestOpenAIWSConnPool_AcquireRespectsAgentSessionID(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		firstID string
+		nextID  string
+	}{
+		{name: "same ID", firstID: "session-a", nextID: "session-a"},
+		{name: "different ID", firstID: "session-a", nextID: "session-b"},
+		{name: "ID removed", firstID: "session-a"},
+		{name: "ID added", nextID: "session-a"},
+		{name: "both absent"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &config.Config{}
+			cfg.Gateway.OpenAIWS.MaxConnsPerAccount = 1
+			cfg.Gateway.OpenAIWS.MaxIdlePerAccount = 1
+			pool := newOpenAIWSConnPool(cfg)
+			t.Cleanup(pool.Close)
+			dialer := &openAIWSCountingDialer{}
+			pool.setClientDialerForTest(dialer)
+
+			req := openAIWSAcquireRequest{
+				Account: &Account{ID: 136, Platform: PlatformOpenAI, Type: AccountTypeAPIKey},
+				WSURL:   "wss://example.com/v1/responses",
+			}
+			if tt.firstID != "" {
+				req.Headers = http.Header{"X-Session-ID": {tt.firstID}}
+			}
+			first, err := pool.Acquire(context.Background(), req)
+			require.NoError(t, err)
+			firstID := first.ConnID()
+			first.Release()
+
+			req.Headers = make(http.Header)
+			if tt.nextID != "" {
+				req.Headers.Set("X-Session-ID", tt.nextID)
+			}
+			req.PreferredConnID = firstID
+			req.ForcePreferredConn = true
+			if tt.firstID == tt.nextID {
+				next, err := pool.Acquire(context.Background(), req)
+				require.NoError(t, err)
+				require.True(t, next.Reused())
+				require.Equal(t, firstID, next.ConnID())
+				next.Release()
+				require.Equal(t, 1, dialer.DialCount())
+				return
+			}
+			_, err = pool.Acquire(context.Background(), req)
+			require.ErrorIs(t, err, errOpenAIWSPreferredConnUnavailable)
+			require.Equal(t, 1, dialer.DialCount())
+
+			req.ForcePreferredConn = false
+			next, err := pool.Acquire(context.Background(), req)
+			require.NoError(t, err)
+			require.False(t, next.Reused())
+			require.NotEqual(t, firstID, next.ConnID())
+			next.Release()
+			require.Equal(t, 2, dialer.DialCount())
+		})
+	}
+}
+
+func TestOpenAIWSConnPool_DoesNotPrewarmAgentSessionID(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Gateway.OpenAIWS.MaxConnsPerAccount = 2
+	cfg.Gateway.OpenAIWS.MinIdlePerAccount = 2
+	cfg.Gateway.OpenAIWS.MaxIdlePerAccount = 2
+	pool := newOpenAIWSConnPool(cfg)
+	t.Cleanup(pool.Close)
+	dialer := &openAIWSCountingDialer{}
+	pool.setClientDialerForTest(dialer)
+	account := &Account{ID: 136, Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
+
+	lease, err := pool.Acquire(context.Background(), openAIWSAcquireRequest{
+		Account: account,
+		WSURL:   "wss://example.com/v1/responses",
+		Headers: http.Header{"X-Session-ID": {"session-a"}},
+	})
+	require.NoError(t, err)
+	lease.Release()
+
+	ap, ok := pool.getAccountPool(account.ID)
+	require.True(t, ok)
+	ap.mu.Lock()
+	prewarming := ap.prewarmActive
+	ap.mu.Unlock()
+	require.False(t, prewarming)
+	require.Equal(t, 1, dialer.DialCount())
+}
+
 func TestOpenAIWSConnPool_AcquireReplacesIdleConnWithDifferentBetaFeatures(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Gateway.OpenAIWS.MaxConnsPerAccount = 1

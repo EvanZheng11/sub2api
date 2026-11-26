@@ -430,6 +430,36 @@ func TestOpenAIGatewayService_BuildOpenAIWSHeadersPreservesCodexIdentity(t *test
 	require.Empty(t, headers.Get("X-Test"))
 }
 
+func TestOpenAIGatewayService_BuildOpenAIWSHeadersForwardsAgentSessionID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+	const rawSessionID = "e93b2848-5252-4f6f-80e1-a04502f8f1ec"
+	c.Request.Header.Set("X-Session-ID", rawSessionID)
+	c.Set("api_key", &APIKey{ID: 42})
+
+	svc := &OpenAIGatewayService{}
+	for _, enabled := range []bool{false, true} {
+		account := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
+		if enabled {
+			account.Credentials = map[string]any{"forward_agent_session_id": true}
+		}
+		headers, _, err := svc.buildOpenAIWSHeaders(
+			context.Background(), c, account, "token",
+			OpenAIWSProtocolDecision{Transport: OpenAIUpstreamTransportResponsesWebsocketV2},
+			false, "", "", "", "", "",
+		)
+		require.NoError(t, err)
+		if enabled {
+			id := openAIWSAgentSessionID(headers)
+			require.NotEmpty(t, id)
+			require.NotEqual(t, rawSessionID, id)
+		} else {
+			require.Empty(t, openAIWSAgentSessionID(headers))
+		}
+	}
+}
+
 func TestOpenAIGatewayService_BuildOpenAIWSHeadersDeviceModePreservesNamespacedClientSessionIdentity(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	rec := httptest.NewRecorder()
