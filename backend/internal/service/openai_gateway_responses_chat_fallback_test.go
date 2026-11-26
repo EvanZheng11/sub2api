@@ -20,6 +20,40 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func TestForwardResponses_OpenCodeACPForwardedSession(t *testing.T) {
+	const session = "ses_0123456789abcdefghijklmnop"
+	const acp = "opencode/latest/2.3.2/acp"
+	for _, tc := range []struct{ name, ua, key, native, want string }{
+		{"body only", acp, session, "", session},
+		{"explicit child wins", acp, session, "child", "child"},
+		{"only parent remains", acp, session, "", ""},
+		{"shared generic cache key", acp, "global-cache", "", ""},
+		{"unrelated client", "pi/1.4", session, "", ""},
+		{"no signal", acp, "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newOpenCodeSessionTestContext(t, "")
+			c.Set("api_key", &APIKey{ID: 17})
+			c.Request.Header.Set("User-Agent", tc.ua)
+			if tc.native != "" {
+				c.Request.Header.Set("X-OpenCode-Session-Id", tc.native)
+			}
+			if tc.name == "only parent remains" || tc.name == "explicit child wins" {
+				c.Request.Header.Set("X-OpenCode-Parent-Session-Id", session)
+			}
+			body := fmt.Appendf(nil, `{"model":"gemini-4-hydrogen","input":"fixture","prompt_cache_key":%q}`, tc.key)
+			upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))}}
+			svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+			account := forceChatResponsesFallbackAccount()
+			account.Credentials[credForwardAgentSessionID] = true
+			_, err := svc.Forward(context.Background(), c, account, body)
+			require.NoError(t, err)
+			require.Equal(t, "/v1/chat/completions", upstream.lastReq.URL.Path)
+			require.Equal(t, isolateOpenAISessionID(17, tc.want), upstream.lastReq.Header.Get(forwardAgentSessionHeader))
+		})
+	}
+}
+
 func TestForwardResponses_ChatFallbackPreservesProvidedStartTime(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
