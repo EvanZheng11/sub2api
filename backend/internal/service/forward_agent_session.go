@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
@@ -16,16 +17,24 @@ const (
 	forwardAgentSessionHeader = "X-Session-ID"
 	agentMetadataSessionKey   = "forward_agent_metadata_session_id"
 	agentACPSessionKey        = "forward_agent_acp_session_id"
+	agentCodexThreadKey       = "forward_agent_codex_thread_id"
 )
 
 var acpSessionKeyPattern = regexp.MustCompile(`^ses_[0-9A-Za-z]{26}$`)
 
-// ACP 2.x 的 Responses 请求在部分代理后只保留正文。只接受已知格式的 OpenCode 会话标识。
-func rememberOpenCodeACPSession(c *gin.Context, body []byte) {
+// 在 Responses 协议转换前保存客户端明确发出的聊天或线程标识。
+func rememberResponsesAgentSession(c *gin.Context, body []byte) {
 	if c == nil || c.Request == nil {
 		return
 	}
 	ua := c.Request.UserAgent()
+	if openai.IsCodexOfficialClientByHeaders(ua, c.GetHeader("originator")) {
+		thread := gjson.GetBytes(body, "client_metadata.thread_id")
+		if thread.Type == gjson.String {
+			c.Set(agentCodexThreadKey, sanitizeSessionID(thread.Str))
+		}
+		return
+	}
 	if !strings.HasPrefix(ua, "opencode/") || !strings.HasSuffix(ua, "/acp") {
 		return
 	}
@@ -63,7 +72,13 @@ func applyForwardAgentSessionID(c *gin.Context, account *Account, headers http.H
 	}
 	// 当前聊天/线程优先于可能由父子会话共享的 affinity。
 	source := "header"
-	id := firstAgentSessionHeader(c.Request.Header, "X-OpenCode-Session-Id", "thread-id", claudeCodeSessionHeader)
+	id := firstAgentSessionHeader(c.Request.Header, "X-OpenCode-Session-Id", "thread-id", claudeCodeSessionHeader, "X-DeepSeek-Harness-Session-Id")
+	if id == "" {
+		id = c.GetString(agentCodexThreadKey)
+		if id != "" {
+			source = "codex_thread_body"
+		}
+	}
 	if id == "" {
 		id = c.GetString(agentMetadataSessionKey)
 		if id != "" {
