@@ -85,6 +85,7 @@ type openAIWSAcquireRequest struct {
 
 type openAIWSHandshakeCompatibilityKey struct {
 	betaFeatures        string
+	agentSessionID      string
 	codexInstallationID string
 	sessionIDHyphen     string
 	sessionIDUnderscore string
@@ -1853,6 +1854,10 @@ func (p *openAIWSConnPool) ensureTargetIdleAsync(accountID int64) {
 	if ap.lastAcquire == nil {
 		return
 	}
+	// 会话绑定的握手只在对应请求拨号时发送，不用来预热账号连接池。
+	if openAIWSAgentSessionID(ap.lastAcquire.Headers) != "" {
+		return
+	}
 	if ap.prewarmActive {
 		return
 	}
@@ -2159,6 +2164,7 @@ func (p *openAIWSConnPool) dialConn(ctx context.Context, req openAIWSAcquireRequ
 	evict := func() { p.evictConn(accountID, id) }
 	pooledConn.onPeerClosed.Store(&evict)
 	pooledConn.handshakeCompatibility = normalizeOpenAIWSHandshakeCompatibility(req.Account, req.Headers)
+	pooledConn.handshakeCompatibility.agentSessionID = openAIWSAgentSessionID(headers)
 	pooledConn.routingAffinity = normalizeOpenAIWSRoutingAffinity(req.Headers)
 	return pooledConn, nil
 }
@@ -2369,7 +2375,8 @@ func normalizeOpenAIWSBetaFeatures(headers http.Header) string {
 
 func normalizeOpenAIWSHandshakeCompatibility(account *Account, headers http.Header) openAIWSHandshakeCompatibilityKey {
 	key := openAIWSHandshakeCompatibilityKey{
-		betaFeatures: normalizeOpenAIWSBetaFeatures(headers),
+		betaFeatures:   normalizeOpenAIWSBetaFeatures(headers),
+		agentSessionID: openAIWSAgentSessionID(headers),
 	}
 	mode := activeCodexFingerprintMode(account)
 	if mode == codexFingerprintOff {
@@ -2385,6 +2392,13 @@ func normalizeOpenAIWSHandshakeCompatibility(account *Account, headers http.Head
 	key.clientRequestID = normalizeOpenAIWSStableIdentityHeader(headers, "x-client-request-id")
 	key.codexWindowID = normalizeOpenAIWSStableIdentityHeader(headers, "x-codex-window-id")
 	return key
+}
+
+func openAIWSAgentSessionID(headers http.Header) string {
+	if id := getHeaderRaw(headers, "X-Session-ID"); id != "" {
+		return id
+	}
+	return getHeaderRaw(headers, "x-session-id")
 }
 
 func activeCodexFingerprintMode(account *Account) codexFingerprintMode {
