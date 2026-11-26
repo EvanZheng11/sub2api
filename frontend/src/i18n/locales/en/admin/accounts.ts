@@ -921,6 +921,13 @@ export default {
         invalidValue: 'Invalid header value (control characters are not allowed; max length 8192)',
         tooManyEntries: 'Too many header override entries (max 64)'
       },
+      forwardAgentSessionId: {
+        title: 'Forward Agent Session ID',
+        hint: 'Identify the current chat to the provider with X-Session-ID.',
+        info: 'The session identifier comes from the client and is scoped to the caller’s API key. No header is added when a stable identifier is unavailable.',
+        conflictStaticSessionId:
+          'Header override already sends a non-empty X-Session-ID. Delete that row or switch off one of the two toggles.'
+      },
       grokModelDiagnostics: {
         title: 'Model catalog diagnostics',
         configuredModels: 'Local configuration',

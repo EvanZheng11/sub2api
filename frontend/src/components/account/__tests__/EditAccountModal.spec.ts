@@ -2206,3 +2206,126 @@ describe('EditAccountModal temp-unschedulable rule scope', () => {
     wrapper.unmount()
   })
 })
+
+describe('EditAccountModal 转发 Agent 会话 ID', () => {
+  beforeEach(() => {
+    authIsSimpleMode.value = true
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    showErrorMock.mockReset()
+  })
+
+  function buildAccountWithSessionForward(enabled: boolean, credentials: Record<string, unknown> = {}) {
+    const account = buildAccount()
+    account.credentials = {
+      ...account.credentials,
+      ...credentials,
+      ...(enabled ? { forward_agent_session_id: true } : {})
+    }
+    return account
+  }
+
+  async function addSessionIdOverrideRow(wrapper: ReturnType<typeof mountModal>, value: string) {
+    await wrapper.get('[data-testid="header-override-toggle"]').trigger('click')
+    const addRowButton = wrapper
+      .findAll('button')
+      .find((button) => button.text().includes('admin.accounts.headerOverride.addRow'))
+    await addRowButton!.trigger('click')
+    const nameInputs = wrapper.findAll('input[placeholder="admin.accounts.headerOverride.namePlaceholder"]')
+    await nameInputs[0].setValue('x-session-id')
+    const valueInputs = wrapper.findAll('input[placeholder="admin.accounts.headerOverride.valuePlaceholder"]')
+    await valueInputs[0].setValue(value)
+  }
+
+  it('默认关闭，未保存过时不提交该字段', async () => {
+    const account = buildAccountWithSessionForward(false)
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+
+    expect(wrapper.get('[data-testid="forward-agent-session-id-toggle"]').attributes('aria-pressed')).toBe('false')
+
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials.forward_agent_session_id).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('回显已保存的开启状态，关闭后显式提交 false', async () => {
+    const account = buildAccountWithSessionForward(true)
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+
+    const toggle = wrapper.get('[data-testid="forward-agent-session-id-toggle"]')
+    expect(toggle.attributes('aria-pressed')).toBe('true')
+
+    await toggle.trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    const credentials = updateAccountMock.mock.calls[0]?.[1]?.credentials
+    expect(credentials.forward_agent_session_id).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('开启后提交 forward_agent_session_id=true', async () => {
+    const account = buildAccountWithSessionForward(false)
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+
+    await wrapper.get('[data-testid="forward-agent-session-id-toggle"]').trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials.forward_agent_session_id).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('Grok OAuth 账号同样可编辑该开关', async () => {
+    const account = buildGrokOAuthAccount()
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+
+    await wrapper.get('[data-testid="forward-agent-session-id-toggle"]').trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials.forward_agent_session_id).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('不可覆写的账号类型不显示开关', () => {
+    const wrapper = mountModal(buildAntigravityAccount())
+    expect(wrapper.find('[data-testid="forward-agent-session-id-toggle"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('与静态 X-Session-ID 覆写冲突时提示并拦截保存', async () => {
+    const account = buildAccountWithSessionForward(false)
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+
+    await wrapper.get('[data-testid="forward-agent-session-id-toggle"]').trigger('click')
+    await addSessionIdOverrideRow(wrapper, 'static-session')
+
+    expect(wrapper.find('[data-testid="forward-agent-session-id-conflict"]').exists()).toBe(true)
+
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock).not.toHaveBeenCalled()
+    expect(showErrorMock).toHaveBeenCalledWith('admin.accounts.forwardAgentSessionId.conflictStaticSessionId')
+    wrapper.unmount()
+  })
+
+  it('X-Session-ID 行为空时不视为冲突', async () => {
+    const account = buildAccountWithSessionForward(false)
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+
+    await wrapper.get('[data-testid="forward-agent-session-id-toggle"]').trigger('click')
+    await addSessionIdOverrideRow(wrapper, '   ')
+
+    expect(wrapper.find('[data-testid="forward-agent-session-id-conflict"]').exists()).toBe(false)
+
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials.forward_agent_session_id).toBe(true)
+    wrapper.unmount()
+  })
+})

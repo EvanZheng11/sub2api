@@ -1033,6 +1033,13 @@ export default {
         invalidValue: '请求头值不合法（不允许控制字符，长度不超过 8192）',
         tooManyEntries: '请求头覆写条目过多（最多 64 条）'
       },
+      forwardAgentSessionId: {
+        title: '转发 Agent 会话 ID',
+        hint: '通过 X-Session-ID 向供应端标识当前聊天。',
+        info: '会话标识来自客户端，按调用方 API Key 隔离。请求中没有稳定的会话标识时，不添加该头。',
+        conflictStaticSessionId:
+          '请求头覆写已配置了非空的 X-Session-ID，与转发的会话 ID 冲突。请删除该行，或关闭其中一个开关。'
+      },
       grokModelDiagnostics: {
         title: '模型目录诊断',
         configuredModels: '本地配置',

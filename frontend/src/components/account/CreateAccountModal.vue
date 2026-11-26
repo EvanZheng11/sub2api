@@ -1999,6 +1999,7 @@
             </div>
             <button
               type="button"
+              data-testid="header-override-toggle"
               @click="headerOverrideEnabled = !headerOverrideEnabled"
               :class="[
                 'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
@@ -2028,6 +2029,13 @@
             />
           </div>
         </div>
+
+        <!-- 转发 Agent 会话 ID（与请求头覆写共用适用范围，但开关独立） -->
+        <ForwardAgentSessionIdField
+          v-if="isForwardAgentSessionIDCapable(form.platform, 'apikey')"
+          v-model="forwardAgentSessionIdEnabled"
+          :conflict="forwardAgentSessionIdConflict !== null"
+        />
 
       </div>
 
@@ -2454,6 +2462,7 @@
           </div>
           <button
             type="button"
+            data-testid="header-override-toggle"
             @click="headerOverrideEnabled = !headerOverrideEnabled"
             :class="[
               'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
@@ -2483,6 +2492,13 @@
           />
         </div>
       </div>
+
+      <!-- 转发 Agent 会话 ID（Grok OAuth 与 API Key 共用同一开关） -->
+      <ForwardAgentSessionIdField
+        v-if="isOAuthFlow && isForwardAgentSessionIDCapable(form.platform, 'oauth')"
+        v-model="forwardAgentSessionIdEnabled"
+        :conflict="forwardAgentSessionIdConflict !== null"
+      />
 
       <!-- OpenAI OAuth Model Mapping (OAuth 类型没有 apikey 容器，需要独立的模型映射区域) -->
       <div
@@ -4181,9 +4197,11 @@ import CnBaseUrlPresets from '@/components/account/CnBaseUrlPresets.vue'
 import { applyExplicitCacheUpstreamCredentials, isOfficialGeminiBaseUrl } from '@/utils/geminiExplicitCache'
 import OpenCodeGoProtocolRulesEditor from '@/components/account/OpenCodeGoProtocolRulesEditor.vue'
 import HeaderOverrideEditor from '@/components/account/HeaderOverrideEditor.vue'
+import ForwardAgentSessionIdField from '@/components/account/ForwardAgentSessionIdField.vue'
 import { allSelectedGroupsEnableLongContextPricing } from '@/components/account/longContextBilling'
 import {
   applyAntigravityProjectID,
+  applyForwardAgentSessionID,
   applyHeaderOverride,
   applyInterceptWarmup,
   applyOpenCodeGoProtocolRules,
@@ -4193,7 +4211,9 @@ import {
   defaultCNBaseUrl,
   defaultOpenCodeProtocolRules,
   defaultProviderProtocolRules,
+  forwardAgentSessionIDConflict,
   isCNProviderPlatform,
+  isForwardAgentSessionIDCapable,
   isHeaderOverrideCapable,
   isMultiProtocolApiKeyPlatform,
   providerAccountModes,
@@ -4676,6 +4696,23 @@ const selectedErrorCodes = ref<number[]>([])
 const customErrorCodeInput = ref<number | null>(null)
 const headerOverrideEnabled = ref(false)
 const headerOverrideRows = ref<HeaderOverrideRow[]>([])
+// 转发 Agent 会话 ID：与请求头覆写是两个独立开关，仅共用账号适用范围
+const forwardAgentSessionIdEnabled = ref(false)
+const forwardAgentSessionIdConflict = computed(() =>
+  forwardAgentSessionIDConflict({
+    enabled: forwardAgentSessionIdEnabled.value,
+    headerOverrideEnabled: headerOverrideEnabled.value,
+    rows: headerOverrideRows.value
+  })
+)
+
+/** 提交前校验：静态 X-Session-ID 覆写与转发会话 ID 不能同时生效。 */
+const validateForwardAgentSessionID = (): boolean => {
+  const conflict = forwardAgentSessionIdConflict.value
+  if (!conflict) return true
+  appStore.showError(t(`admin.accounts.forwardAgentSessionId.${conflict}`))
+  return false
+}
 
 // Grok OAuth：自定义上游地址（base_url 仅改写转发端点，OAuth 授权/刷新不受影响）
 const grokOAuthCustomBaseUrlEnabled = ref(false)
@@ -4702,15 +4739,19 @@ const validateGrokOAuthUpstreamConfig = (): boolean => {
       return false
     }
   }
+  if (!validateForwardAgentSessionID()) {
+    return false
+  }
   return true
 }
 
-// 把已通过校验的自定义上游地址与请求头覆写写入 credentials
+// 把已通过校验的自定义上游地址、请求头覆写与转发会话 ID 写入 credentials
 const applyGrokOAuthUpstreamConfig = (credentials: Record<string, unknown>) => {
   if (grokOAuthCustomBaseUrlEnabled.value) {
     credentials.base_url = grokOAuthBaseUrl.value.trim()
   }
   applyHeaderOverride(credentials, headerOverrideEnabled.value, headerOverrideRows.value, 'create')
+  applyForwardAgentSessionID(credentials, forwardAgentSessionIdEnabled.value, 'create')
 }
 const interceptWarmupRequests = ref(false)
 const autoPauseOnExpired = ref(true)
@@ -5231,6 +5272,7 @@ watch(
     // 避免上一平台的配置行被提交到新平台账号
     headerOverrideEnabled.value = false
     headerOverrideRows.value = []
+    forwardAgentSessionIdEnabled.value = false
     openAIImagesUrlToB64JsonEnabled.value = false
     openAIImageSizeTiers.value = [...OPENAI_IMAGE_SIZE_TIERS]
     grokOAuthCustomBaseUrlEnabled.value = false
@@ -5615,6 +5657,7 @@ const resetForm = () => {
   customErrorCodeInput.value = null
   headerOverrideEnabled.value = false
   headerOverrideRows.value = []
+  forwardAgentSessionIdEnabled.value = false
   openAIImagesUrlToB64JsonEnabled.value = false
   openAIImageSizeTiers.value = [...OPENAI_IMAGE_SIZE_TIERS]
   grokOAuthCustomBaseUrlEnabled.value = false
@@ -6143,7 +6186,11 @@ const handleSubmit = async () => {
         return
       }
     }
+    if (!validateForwardAgentSessionID()) {
+      return
+    }
     applyHeaderOverride(credentials, headerOverrideEnabled.value, headerOverrideRows.value, 'create')
+    applyForwardAgentSessionID(credentials, forwardAgentSessionIdEnabled.value, 'create')
   }
 
   applyInterceptWarmup(credentials, interceptWarmupRequests.value, 'create')
