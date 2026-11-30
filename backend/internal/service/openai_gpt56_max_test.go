@@ -57,7 +57,7 @@ func TestAstraForwardPreservesMaxInPayloadAndUsage(t *testing.T) {
 	}
 }
 
-func TestNormalizeOpenAIReasoningEffortForMaxCapableModels(t *testing.T) {
+func TestNormalizeOpenAIReasoningEffortKeepsDistinctMax(t *testing.T) {
 	tests := []struct {
 		name  string
 		raw   string
@@ -70,77 +70,14 @@ func TestNormalizeOpenAIReasoningEffortForMaxCapableModels(t *testing.T) {
 		{name: "Luna 后缀保留 max", raw: "max", model: "gpt-5.6-luna-2026-07-09", want: "max"},
 		{name: "DeepSeek V4 保留 max", raw: "max", model: "deepseek-v4-pro", want: "max"},
 		{name: "DeepSeek Flash 保留 max", raw: "max", model: "deepseek-flash", want: "max"},
-		{name: "旧 GPT 模型沿用 xhigh", raw: "max", model: "gpt-5.5", want: "xhigh"},
+		{name: "GPT-5.5 保留 max", raw: " MAX ", model: "openai/gpt-5.5", want: "max"},
+		{name: "GPT-5.5 独立保留 xhigh", raw: "x-high", model: "gpt-5.5", want: "xhigh"},
+		{name: "其他模型沿用兼容映射", raw: "max", model: "other-model", want: "xhigh"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			require.Equal(t, tt.want, normalizeOpenAIReasoningEffortForModel(tt.raw, tt.model))
-		})
-	}
-}
-
-func TestNormalizeOpenAICodexCompactReasoningEffortDowngradesMax(t *testing.T) {
-	body := []byte(`{"model":"gpt-5.6-sol","input":"compact me","reasoning":{"effort":"max","summary":"auto"}}`)
-
-	normalized, changed, err := normalizeOpenAICodexCompactReasoningEffort(body, "gpt-5.6-sol")
-
-	require.NoError(t, err)
-	require.True(t, changed)
-	require.Equal(t, "gpt-5.6-sol", gjson.GetBytes(normalized, "model").String())
-	require.Equal(t, "xhigh", gjson.GetBytes(normalized, "reasoning.effort").String())
-	require.Equal(t, "auto", gjson.GetBytes(normalized, "reasoning.summary").String())
-}
-
-func TestNormalizeOpenAICodexCompactReasoningEffortForAccountScopesCompatibility(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	body := []byte(`{"model":"gpt-5.6-sol","input":"compact me","reasoning":{"effort":"max"}}`)
-
-	tests := []struct {
-		name    string
-		path    string
-		account *Account
-		changed bool
-		want    string
-	}{
-		{
-			name:    "OpenAI OAuth compact 降级",
-			path:    "/openai/v1/responses/compact",
-			account: &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth},
-			changed: true,
-			want:    "xhigh",
-		},
-		{
-			name:    "OpenAI OAuth 普通请求保留",
-			path:    "/openai/v1/responses",
-			account: &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth},
-			want:    "max",
-		},
-		{
-			name:    "OpenAI API Key compact 保留",
-			path:    "/openai/v1/responses/compact",
-			account: &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey},
-			want:    "max",
-		},
-		{
-			name:    "Grok OAuth compact 保留",
-			path:    "/openai/v1/responses/compact",
-			account: &Account{Platform: PlatformGrok, Type: AccountTypeOAuth},
-			want:    "max",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			rec := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(rec)
-			c.Request = httptest.NewRequest(http.MethodPost, tt.path, nil)
-
-			normalized, changed, err := normalizeOpenAICodexCompactReasoningEffortForAccount(c, tt.account, body)
-
-			require.NoError(t, err)
-			require.Equal(t, tt.changed, changed)
-			require.Equal(t, tt.want, gjson.GetBytes(normalized, "reasoning.effort").String())
 		})
 	}
 }
@@ -227,7 +164,7 @@ func TestOpenAIGatewayServiceForwardPreservesMappedGPT56MaxEffort(t *testing.T) 
 	require.Equal(t, "max", *result.ReasoningEffort)
 }
 
-func TestOpenAIGatewayServiceForwardOAuthCompactDowngradesMaxEffort(t *testing.T) {
+func TestOpenAIGatewayServiceForwardOAuthCompactPreservesMaxEffort(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	upstream := &httpUpstreamRecorder{
 		resp: &http.Response{
@@ -264,9 +201,9 @@ func TestOpenAIGatewayServiceForwardOAuthCompactDowngradesMaxEffort(t *testing.T
 	require.NotNil(t, result)
 	require.NotNil(t, upstream.lastReq)
 	require.Equal(t, chatgptCodexURL+"/compact", upstream.lastReq.URL.String())
-	require.Equal(t, "xhigh", gjson.GetBytes(upstream.lastBody, "reasoning.effort").String())
+	require.Equal(t, "max", gjson.GetBytes(upstream.lastBody, "reasoning.effort").String())
 	require.NotNil(t, result.ReasoningEffort)
-	require.Equal(t, "xhigh", *result.ReasoningEffort)
+	require.Equal(t, "max", *result.ReasoningEffort)
 }
 
 func TestOpenAIGatewayServiceForwardOAuthRemoteCompactV2PreservesResponsesWire(t *testing.T) {

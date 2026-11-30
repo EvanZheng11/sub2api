@@ -31,9 +31,9 @@ func TestExtractOpenAIReasoningEffortFromBodyModelCandidates(t *testing.T) {
 			want:       "xhigh",
 		},
 		{
-			name:       "GPT-5.6 后缀 max 经原始模型推导保留",
+			name:       "GPT-5.5 后缀 max 经原始模型推导保留",
 			body:       bodyWithoutEffort,
-			candidates: []string{"gpt-5.6-sol", "gpt-5.6-sol", "gpt-5.6-sol-max"},
+			candidates: []string{"gpt-5.5", "gpt-5.5", "gpt-5.5-max"},
 			want:       "max",
 		},
 		{
@@ -43,10 +43,10 @@ func TestExtractOpenAIReasoningEffortFromBodyModelCandidates(t *testing.T) {
 			want:       "max",
 		},
 		{
-			name:       "显式 max 非 5.6 首候选仍折叠为 xhigh",
+			name:       "映射到旧版 GPT 时也保留显式 max",
 			body:       bodyWithMax,
 			candidates: []string{"gpt-5.4", "sol"},
-			want:       "xhigh",
+			want:       "max",
 		},
 		{
 			name:       "所有候选均无后缀时返回 nil",

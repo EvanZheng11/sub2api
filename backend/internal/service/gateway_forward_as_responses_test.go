@@ -234,9 +234,9 @@ func TestExtractResponsesReasoningEffortFromBody(t *testing.T) {
 	require.NotNil(t, mappedMax)
 	require.Equal(t, "max", *mappedMax)
 
-	legacyMax := ExtractResponsesReasoningEffortFromBody([]byte(`{"model":"gpt-5.5","reasoning":{"effort":"max"}}`))
-	require.NotNil(t, legacyMax)
-	require.Equal(t, "xhigh", *legacyMax)
+	gptMax := ExtractResponsesReasoningEffortFromBody([]byte(`{"model":"gpt-5.5","reasoning":{"effort":"max"}}`))
+	require.NotNil(t, gptMax)
+	require.Equal(t, "max", *gptMax)
 
 	require.Nil(t, ExtractResponsesReasoningEffortFromBody([]byte(`{"model":"claude-sonnet-4.5"}`)))
 }

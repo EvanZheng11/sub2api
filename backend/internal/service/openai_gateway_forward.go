@@ -66,16 +66,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		return nil, errors.New("codex_cli_only restriction: only codex official clients are allowed")
 	}
 
-	normalizedBody, normalized, err := normalizeOpenAICodexCompactReasoningEffortForAccount(c, account, body)
+	legacyIngressBody, legacyIngressChanged, err := normalizeOpenAIResponsesLegacyIngressWithConfig(s.cfg, body)
 	if err != nil {
 		return nil, err
-	}
-	if normalized {
-		body = normalizedBody
-	}
-	legacyIngressBody, legacyIngressChanged, legacyIngressErr := normalizeOpenAIResponsesLegacyIngressWithConfig(s.cfg, body)
-	if legacyIngressErr != nil {
-		return nil, legacyIngressErr
 	}
 	if legacyIngressChanged {
 		body = legacyIngressBody

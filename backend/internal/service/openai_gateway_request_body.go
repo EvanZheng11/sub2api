@@ -899,32 +899,6 @@ func normalizeOpenAIAPIKeyStoreFalseReasoningReplayDecoded(body []byte, knownSto
 	return normalized, true, nil
 }
 
-func normalizeOpenAICodexCompactReasoningEffortForAccount(c *gin.Context, account *Account, body []byte) ([]byte, bool, error) {
-	if account == nil || !account.IsOpenAIOAuthLike() || !isOpenAIResponsesCompactPath(c) {
-		return body, false, nil
-	}
-
-	requestedModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())
-	effectiveModel := account.GetMappedModel(requestedModel)
-	return normalizeOpenAICodexCompactReasoningEffort(body, effectiveModel)
-}
-
-func normalizeOpenAICodexCompactReasoningEffort(body []byte, effectiveModel string) ([]byte, bool, error) {
-	if !isOpenAIGPT56Model(effectiveModel) ||
-		!strings.EqualFold(strings.TrimSpace(gjson.GetBytes(body, "reasoning.effort").String()), "max") {
-		return body, false, nil
-	}
-
-	// Codex Ultra 在客户端编排层会下发 max；ChatGPT compact 端点目前只接受到
-	// xhigh。这里只降级 OpenAI OAuth 的 GPT-5.6 compact 子请求，普通 Responses、
-	// API Key 请求和其他平台的 OAuth 请求保留 max。
-	normalized, err := sjson.SetBytes(body, "reasoning.effort", "xhigh")
-	if err != nil {
-		return body, false, fmt.Errorf("normalize codex compact reasoning effort: %w", err)
-	}
-	return normalized, true, nil
-}
-
 func resolveOpenAICompactSessionID(c *gin.Context) string {
 	if c != nil {
 		if sessionID := strings.TrimSpace(c.GetHeader("session_id")); sessionID != "" {
@@ -2827,10 +2801,10 @@ func normalizeOpenAIReasoningEffortForModel(raw, model string) string {
 	return normalizeOpenAIReasoningEffort(raw)
 }
 
-// supportsOpenAIReasoningEffortMax reports model families whose upstream scale
-// has a distinct max level. Other models keep the legacy max -> xhigh behavior.
+// supportsOpenAIReasoningEffortMax identifies models for which the gateway keeps
+// max distinct from xhigh.
 func supportsOpenAIReasoningEffortMax(model string) bool {
-	if isOpenAIGPT6Model(model) || isOpenAIGPT56Model(model) {
+	if strings.HasPrefix(canonicalizeOpenAIModelAliasSpelling(model), "gpt-") {
 		return true
 	}
 

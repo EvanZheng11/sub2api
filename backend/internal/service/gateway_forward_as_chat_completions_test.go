@@ -91,10 +91,10 @@ func TestExtractCCReasoningEffortFromBody(t *testing.T) {
 		require.Equal(t, "max", *got)
 	})
 
-	t.Run("legacy model max", func(t *testing.T) {
+	t.Run("GPT max", func(t *testing.T) {
 		got := extractCCReasoningEffortFromBody([]byte(`{"model":"gpt-5.5","reasoning_effort":"max"}`))
 		require.NotNil(t, got)
-		require.Equal(t, "xhigh", *got)
+		require.Equal(t, "max", *got)
 	})
 
 	t.Run("missing effort", func(t *testing.T) {

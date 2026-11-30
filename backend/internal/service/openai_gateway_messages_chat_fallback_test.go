@@ -72,10 +72,17 @@ func TestForwardAsAnthropic_ForceChatCompletionsPreservesFinalModelReasoningEffo
 			wantEffort: "max",
 		},
 		{
-			name:       "old model max",
+			name:       "GPT-5.5 max",
 			model:      "gpt-5.5",
 			mapped:     "gpt-5.5",
 			effortJSON: `,"output_config":{"effort":"max"}`,
+			wantEffort: "max",
+		},
+		{
+			name:       "GPT-5.5 xhigh",
+			model:      "gpt-5.5",
+			mapped:     "gpt-5.5",
+			effortJSON: `,"output_config":{"effort":"xhigh"}`,
 			wantEffort: "xhigh",
 		},
 		{

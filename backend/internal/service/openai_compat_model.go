@@ -60,15 +60,14 @@ func applyOpenAICompatModelNormalization(req *apicompat.AnthropicRequest) {
 		return
 	}
 
-	claudeEffort := openAIReasoningEffortToClaudeOutputEffort(derivedEffort)
-	if claudeEffort == "" {
+	if derivedEffort == "" {
 		return
 	}
 
 	if req.OutputConfig == nil {
 		req.OutputConfig = &apicompat.AnthropicOutputConfig{}
 	}
-	req.OutputConfig.Effort = claudeEffort
+	req.OutputConfig.Effort = derivedEffort
 }
 
 func splitOpenAICompatReasoningModel(model string) (normalizedModel string, reasoningEffort string, ok bool) {
@@ -113,21 +112,7 @@ func splitOpenAICompatReasoningModel(model string) (normalizedModel string, reas
 	return normalizeCodexModel(modelID), reasoningEffort, true
 }
 
-func openAIReasoningEffortToClaudeOutputEffort(effort string) string {
-	switch strings.TrimSpace(effort) {
-	case "low", "medium", "high":
-		return effort
-	case "xhigh":
-		return "max"
-	default:
-		return ""
-	}
-}
-
-// openAICompatAnthropicReasoningEffort resolves the effort emitted by the
-// Anthropic bridge after the final upstream model is known. Anthropic's max is
-// normally translated to OpenAI xhigh, but GPT-5.6 accepts the original max
-// value on Responses and Chat Completions.
+// openAICompatAnthropicReasoningEffort 根据最终上游模型恢复应原样发送的 max 档位。
 func openAICompatAnthropicReasoningEffort(req *apicompat.AnthropicRequest, upstreamModel, convertedEffort string) string {
 	if convertedEffort == "none" {
 		return convertedEffort
