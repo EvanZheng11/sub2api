@@ -164,6 +164,7 @@ const { t } = useI18n()
 const props = withDefaults(defineProps<{
   modelValue: string[]
   modelMappings?: { from: string; to: string }[]
+  modelOptions?: string[]
   platform?: string
   platforms?: string[]
   accountId?: number
@@ -234,6 +235,10 @@ const canSyncUpstream = computed(() => {
 })
 
 const availableOptions = computed(() => {
+  if (props.modelOptions) {
+    return props.modelOptions.map(model => ({ value: model, label: model }))
+  }
+
   if (normalizedPlatforms.value.length === 0) {
     return allModels
   }
@@ -313,11 +318,10 @@ const handleEnter = () => {
 
 const fillRelated = () => {
   const newModels = [...props.modelValue]
-  for (const platform of normalizedPlatforms.value) {
-    for (const model of getModelsByPlatform(platform)) {
-      if (!newModels.includes(model)) {
-        newModels.push(model)
-      }
+  const relatedModels = props.modelOptions ?? normalizedPlatforms.value.flatMap(getModelsByPlatform)
+  for (const model of relatedModels) {
+    if (!newModels.includes(model)) {
+      newModels.push(model)
     }
   }
   emit('update:modelValue', newModels)

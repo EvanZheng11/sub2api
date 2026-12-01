@@ -848,6 +848,8 @@ export default {
         'Map request models to actual models. Left is the requested model, right is the actual model sent to API.',
       selectedModels: 'Selected {count} model(s)',
       supportsAllModels: '(supports all models)',
+      geminiOAuthDefaultModelsHint: 'Leave blank to use the default models for this account.',
+      geminiOAuthModelListFailed: 'Could not load model suggestions. You can enter model names manually.',
       requestModel: 'Request model',
       actualModel: 'Actual model',
       addMapping: 'Add Mapping',

@@ -965,6 +965,8 @@ export default {
       mapRequestModels: '将请求模型映射到实际模型。左边是请求的模型，右边是发送到 API 的实际模型。',
       selectedModels: '已选择 {count} 个模型',
       supportsAllModels: '（支持所有模型）',
+      geminiOAuthDefaultModelsHint: '留空时使用该账号的默认模型范围。',
+      geminiOAuthModelListFailed: '无法加载候选模型，可以手动输入模型名称。',
       requestModel: '请求模型',
       actualModel: '实际模型',
       addMapping: '添加映射',

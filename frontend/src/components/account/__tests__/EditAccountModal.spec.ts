@@ -9,6 +9,7 @@ import {
 
 const {
   updateAccountMock,
+  getAvailableModelsMock,
   checkMixedChannelRiskMock,
   previewUpstreamGroup,
   showErrorMock,
@@ -17,6 +18,7 @@ const {
   authIsSimpleMode
 } = vi.hoisted(() => ({
   updateAccountMock: vi.fn(),
+  getAvailableModelsMock: vi.fn(),
   previewUpstreamGroup: vi.fn(),
   checkMixedChannelRiskMock: vi.fn(),
   showErrorMock: vi.fn(),
@@ -46,6 +48,7 @@ vi.mock('@/api/admin', () => ({
   adminAPI: {
     accounts: {
       update: updateAccountMock,
+      getAvailableModels: getAvailableModelsMock,
       previewUpstreamGroup,
       checkMixedChannelRisk: checkMixedChannelRiskMock
     },
@@ -329,7 +332,10 @@ function buildOpenAIOAuthParentAccount() {
   } as any
 }
 
-function mountModal(account = buildAccount(), renderGroupSelector = false) {
+function mountModal(
+  account = buildAccount(),
+  { renderGroupSelector = false, renderModelWhitelist = false } = {}
+) {
   return mount(EditAccountModal, {
     props: {
       show: true,
@@ -344,7 +350,7 @@ function mountModal(account = buildAccount(), renderGroupSelector = false) {
         Icon: true,
         ProxySelector: true,
         GroupSelector: renderGroupSelector ? false : GroupSelectorStub,
-        ModelWhitelistSelector: ModelWhitelistSelectorStub
+        ModelWhitelistSelector: renderModelWhitelist ? false : ModelWhitelistSelectorStub
       }
     }
   })
@@ -501,7 +507,7 @@ describe('EditAccountModal', () => {
     checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
     updateAccountMock.mockResolvedValue(account)
 
-    const wrapper = mountModal(account, true)
+    const wrapper = mountModal(account, { renderGroupSelector: true })
     await wrapper.setProps({ groups: [activeGroup] as any })
     const selector = wrapper.get('[data-tour="account-form-groups"]')
     expect(selector.findAll('input[type="checkbox"]').map(input => input.attributes('value')))
@@ -548,6 +554,68 @@ describe('EditAccountModal', () => {
     expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.model_mapping).toEqual({
       'gpt-5.2': 'gpt-5.2'
     })
+  })
+
+  it.each([
+    ['google_one', 'gemini-2.5-pro', 'gemini-2.5-flash'],
+    ['code_assist', 'gemini-3.1-pro-preview', 'gemini-3-flash'],
+    ['ai_studio', 'gemini-3.5-flash', 'gemini-3.5-flash-lite']
+  ])('displays and saves the Gemini %s OAuth model whitelist', async (oauthType, savedModel, addedModel) => {
+    const account = {
+      ...buildAccount(),
+      platform: 'gemini',
+      type: 'oauth',
+      credentials: {
+        oauth_type: oauthType,
+        model_mapping: { [savedModel]: savedModel, 'legacy-alias': savedModel }
+      }
+    }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    getAvailableModelsMock.mockReset().mockResolvedValue([{ id: savedModel }, { id: addedModel }])
+    const wrapper = mountModal(account, { renderModelWhitelist: true })
+    await flushPromises()
+
+    const whitelist = wrapper.getComponent({ name: 'ModelWhitelistSelector' })
+    expect(whitelist.isVisible()).toBe(true)
+    expect(whitelist.props('modelValue')).toEqual([savedModel, 'legacy-alias'])
+    expect(getAvailableModelsMock).toHaveBeenCalledWith(account.id)
+
+    await whitelist.get('div.cursor-pointer').trigger('click')
+    const options = whitelist.findAll('[data-testid="select-model"]')
+    expect(options.map(option => option.text())).toEqual([savedModel, addedModel])
+    await options[0].trigger('click')
+    await options[1].trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    const { credentials } = updateAccountMock.mock.calls[0][1]
+    expect(credentials.oauth_type).toBe(oauthType)
+    expect(credentials.model_mapping).toEqual({
+      'legacy-alias': savedModel,
+      [addedModel]: addedModel
+    })
+    wrapper.unmount()
+  })
+
+  it('can clear a legacy Gemini OAuth account whitelist', async () => {
+    const account = {
+      ...buildAccount(),
+      platform: 'gemini',
+      type: 'oauth',
+      credentials: { model_mapping: { 'gemini-2.5-pro': 'gemini-2.5-pro' } }
+    }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    getAvailableModelsMock.mockReset().mockResolvedValue([{ id: 'gemini-2.5-pro' }])
+    const wrapper = mountModal(account, { renderModelWhitelist: true })
+    const whitelist = wrapper.getComponent({ name: 'ModelWhitelistSelector' })
+
+    const clearButton = whitelist.findAll('button').find(button => button.text() === 'admin.accounts.clearAllModels')
+    await clearButton!.trigger('click')
+    expect(wrapper.text()).toContain('admin.accounts.geminiOAuthDefaultModelsHint')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock.mock.calls[0][1].credentials.model_mapping).toEqual({})
+    wrapper.unmount()
   })
 
   it('preserves OpenCode Zen account type and endpoints on submit', async () => {

@@ -897,6 +897,17 @@
         :conflict="forwardAgentSessionIdConflict !== null"
       />
 
+      <div v-if="isGeminiOAuthAccount" class="border-t border-gray-200 pt-4 dark:border-dark-600">
+        <label class="input-label">{{ t('admin.accounts.modelWhitelist') }}</label>
+        <ModelWhitelistSelector
+          v-model="allowedModels"
+          :model-options="geminiOAuthModelOptions"
+        />
+        <p v-if="allowedModels.length === 0" class="input-hint">
+          {{ t('admin.accounts.geminiOAuthDefaultModelsHint') }}
+        </p>
+      </div>
+
       <!-- OpenAI/Grok OAuth Model Mapping (OAuth 类型没有 apikey 容器，需要独立的模型映射区域) -->
       <div
         v-if="(account.platform === 'openai' || account.platform === 'grok') && account.type === 'oauth'"
@@ -3553,6 +3564,9 @@ const selectableGroups = computed(() => {
 // Spark 影子账号(parent_account_id 非空):代理恒继承母账号,不可独立编辑(外审 B/P1),
 // 故隐藏代理选择器。
 const isSparkShadow = computed(() => props.account?.parent_account_id != null)
+const isGeminiOAuthAccount = computed(
+  () => props.account?.platform === 'gemini' && props.account.type === 'oauth'
+)
 
 const hideAccountLongContextBilling = computed(() => {
   return allSelectedGroupsEnableLongContextPricing(form.group_ids, props.groups)
@@ -3857,6 +3871,31 @@ const modelMappings = ref<ModelMapping[]>([])
 const openAICompactModelMappings = ref<ModelMapping[]>([])
 const modelRestrictionMode = ref<'whitelist' | 'mapping'>('whitelist')
 const allowedModels = ref<string[]>([])
+const geminiOAuthModelOptions = ref<string[]>([])
+const savedGeminiOAuthModelMapping = computed(
+  () => props.account?.credentials?.model_mapping as Record<string, unknown> | undefined
+)
+
+watch(
+  () => props.show && isGeminiOAuthAccount.value ? props.account?.id : undefined,
+  async (accountId, _previousId, onCleanup) => {
+    geminiOAuthModelOptions.value = []
+    if (accountId === undefined) return
+
+    let current = true
+    onCleanup(() => {
+      current = false
+    })
+    try {
+      const models = await adminAPI.accounts.getAvailableModels(accountId)
+      if (current) geminiOAuthModelOptions.value = models.map(model => model.id)
+    } catch {
+      if (current) appStore.showError(t('admin.accounts.geminiOAuthModelListFailed'))
+    }
+  },
+  { immediate: true }
+)
+
 const DEFAULT_POOL_MODE_RETRY_COUNT = 3
 const MAX_POOL_MODE_RETRY_COUNT = 10
 const DEFAULT_POOL_MODE_RETRY_STATUS_CODES = [401, 403, 429]
@@ -5077,9 +5116,10 @@ const syncFormFromAccount = (newAccount: Account | null) => {
       const oauthCredentials = newAccount.credentials as Record<string, unknown>
       loadModelRestrictionFromMapping(oauthCredentials.model_mapping as Record<string, unknown> | undefined)
     } else {
-      modelRestrictionMode.value = 'whitelist'
-      modelMappings.value = []
-      allowedModels.value = []
+      loadModelRestrictionFromMapping()
+      if (isGeminiOAuthAccount.value) {
+        allowedModels.value = Object.keys(savedGeminiOAuthModelMapping.value ?? {})
+      }
     }
     poolModeEnabled.value = false
     poolModeRetryCount.value = DEFAULT_POOL_MODE_RETRY_COUNT
@@ -5972,9 +6012,17 @@ const handleSubmit = async () => {
 
       updatePayload.credentials = newCredentials
     } else {
-      // For oauth/setup-token types, only update intercept_warmup_requests if changed
+      // 保留 OAuth / Setup Token 账号已有凭据，再应用表单设置。
       const currentCredentials = (props.account.credentials as Record<string, unknown>) || {}
       const newCredentials: Record<string, unknown> = { ...currentCredentials }
+
+      if (isGeminiOAuthAccount.value && (allowedModels.value.length > 0 || savedGeminiOAuthModelMapping.value)) {
+        // 保留仍选中的旧条目。提交空对象可以清空只有令牌和模型配置的旧账号。
+        newCredentials.model_mapping = Object.fromEntries(allowedModels.value.map(model => {
+          const savedTarget = savedGeminiOAuthModelMapping.value?.[model]
+          return [model, typeof savedTarget === 'string' ? savedTarget : model]
+        }))
+      }
 
       applyInterceptWarmup(newCredentials, interceptWarmupRequests.value, 'edit')
       applyAccountSchedulingThresholdOverridePatch(newCredentials, currentCredentials)
