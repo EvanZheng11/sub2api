@@ -72,6 +72,10 @@ func TestNormalizeOpenAIReasoningEffortKeepsDistinctMax(t *testing.T) {
 		{name: "DeepSeek Flash 保留 max", raw: "max", model: "deepseek-flash", want: "max"},
 		{name: "GPT-5.5 保留 max", raw: " MAX ", model: "openai/gpt-5.5", want: "max"},
 		{name: "GPT-5.5 独立保留 xhigh", raw: "x-high", model: "gpt-5.5", want: "xhigh"},
+		{name: "Kimi K31 Pro 保留 max", raw: "max", model: "k3.1-pro", want: "max"},
+		{name: "Kimi K31 Highspeed 保留 max", raw: "max", model: "kimi/k3.1-pro-highspeed", want: "max"},
+		{name: "未知 K31 别名不扩展", raw: "max", model: "k3.1", want: "xhigh"},
+		{name: "未知 K31 后缀不扩展", raw: "max", model: "k3.1-pro-preview", want: "xhigh"},
 		{name: "其他模型沿用兼容映射", raw: "max", model: "other-model", want: "xhigh"},
 	}
 
